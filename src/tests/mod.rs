@@ -2,13 +2,19 @@
 
 mod carve;
 mod columns;
+mod craft;
+mod documents;
 mod exfat;
 mod fat;
+mod formats_preview;
+mod gimp;
 mod images;
 mod linux;
 mod list;
+mod models;
 mod ntfs;
 mod plan;
+mod preview;
 mod resume;
 mod scrollbar;
 mod sources;

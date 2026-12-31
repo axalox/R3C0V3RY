@@ -138,6 +138,10 @@ fn recovers_long_names_folders_and_contents() {
         restored(&mut volume, &report.entries[1], "fat-note"),
         b"bonjour"
     );
+    let mut preview = Vec::new();
+    let mut reader = volume.into_reader(&report.entries[0]).unwrap();
+    std::io::Read::read_to_end(&mut reader, &mut preview).unwrap();
+    assert_eq!(preview, big);
 }
 
 #[test]

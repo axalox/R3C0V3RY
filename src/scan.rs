@@ -4,6 +4,7 @@ use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use crate::detect::{self, Other};
+use crate::entry_reader::EntryReader;
 use crate::volume::{Disk, Entry, FreeMap, Listing, Tick, invalid, write_entry};
 use crate::{carve, exfat, ext, ext_scan, fat, ntfs, ntfs_scan};
 
@@ -126,6 +127,11 @@ impl<R: Read + Seek> Volume<R> {
             entries.extend(carved.entries);
         }
         Ok(Report { entries, warnings })
+    }
+
+    /// Lecture à accès direct d'`entry`, pour les aperçus.
+    pub fn into_reader(self, entry: &Entry) -> io::Result<EntryReader<R>> {
+        EntryReader::new(self.disk, entry, self.end)
     }
 
     /// Restaure `entry` dans `folder`, après le contrôle `is_safe` de la destination.

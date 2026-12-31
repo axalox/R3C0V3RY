@@ -12,6 +12,7 @@ use gpui::{Context, FocusHandle, PathPromptOptions, UniformListScrollHandle};
 use crate::columns::{Resize, Widths};
 use crate::list::{self, Sort, SortKey};
 use crate::plan::Plan;
+use crate::preview_view::Panel;
 use crate::resume::{self, Resume};
 use crate::scan::{Report, Volume};
 use crate::volume::Entry;
@@ -64,6 +65,8 @@ pub struct Recovery {
     pub scroll: UniformListScrollHandle,
     /// Curseur de défilement saisi : écart entre la souris et son haut.
     pub scrolling: Option<f32>,
+    /// Panneau de prévisualisation.
+    pub panel: Panel,
 }
 
 impl Recovery {
@@ -94,6 +97,7 @@ impl Recovery {
             resizing: None,
             scroll: UniformListScrollHandle::new(),
             scrolling: None,
+            panel: Panel::default(),
         }
     }
 
@@ -133,6 +137,10 @@ impl Recovery {
         // Ne jamais restaurer une ligne que l'utilisateur ne voit plus.
         let shown: BTreeSet<usize> = self.visible.iter().copied().collect();
         self.selected = self.selected.intersection(&shown).copied().collect();
+        // Après une nouvelle analyse, l'indice désignerait un autre fichier.
+        if self.panel.index().is_some_and(|i| !shown.contains(&i)) {
+            self.panel.clear();
+        }
     }
 
     pub fn sort_by(&mut self, key: SortKey) {

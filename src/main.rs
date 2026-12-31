@@ -2,31 +2,56 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod blend;
+mod blender;
 mod carve;
 mod columns;
 mod confirm;
+mod craft;
+mod craft_text;
 mod destroy;
 mod detect;
+mod ebook;
+mod entry_reader;
 mod exfat;
 mod ext;
 mod ext_scan;
 mod fat;
 mod format;
 mod formats;
+mod html;
 mod journal;
 mod le;
 mod list;
+mod loading;
+mod markup;
+mod media;
+mod mesh;
+mod mobi;
+mod model_scene;
+mod models;
 mod ntfs;
 mod ntfs_scan;
+mod office;
+mod packed;
 mod partitions;
+mod pdf;
 mod plan;
+mod player;
+mod preview;
+mod preview_view;
 mod resume;
+mod rtf;
 mod scan;
+mod scribus;
 mod scrollbar;
+mod svg;
 mod view;
 mod volume;
 mod win;
+mod winrt;
 mod wipe;
+mod xcf;
 
 #[cfg(test)]
 mod tests;

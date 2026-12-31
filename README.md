@@ -23,6 +23,43 @@ l'analyse.
    leurs bordures dans les en-têtes, et la liste a une barre de défilement.
 3. **Restaurer** vers un dossier situé sur un **autre** disque.
 
+**Aperçu** ouvre un panneau : cliquer une ligne montre le fichier, la case le coche.
+
+| Fichiers | Ce qui est montré |
+| --- | --- |
+| jpg, png, gif, bmp, webp (32 Mio au plus) | l'image (première image d'un gif) |
+| txt, md, csv, log, json, xml, html, code source… | le début du texte |
+| pdf (64 Mio au plus) | la première page |
+| docx, docm, dotx, dotm, xlsx, xlsm, pptx, pptm, ppsx, potx, odt, ods, odp | le texte sans mise en page ; une seule feuille d'un xlsx |
+| ott, ots, otp, fodt, fods, fodp, fodg, sxw, sxc, sxi, abw, zabw, rtf | le texte |
+| epub, fb2, fbz, fb2.zip, mobi, azw, azw3, prc (sans DRM) | le début du livre |
+| cbz | la première page |
+| xcf (GIMP) | l'image composée de ses calques |
+| sla, scd, sla.gz (Scribus) | le texte, page par page, sans la mise en page |
+| pcraft, vectorcraft, drawcraft, designcraft, figcraft, sc, fcproj (ArtCraft) | l'image que le logiciel a enregistrée dans le fichier ; à défaut, pour les quatre derniers et s'ils en ont, le texte ou le plan |
+| deckcraft (DeckCraft) | le texte, diapositive par diapositive |
+| ecproj, scraft, scraftz, anicraft, tcraft (ArtCraft) | le plan : compositions, pistes, scènes, calques |
+| mcraft, mcmat, sbs (MaterialCraft) | les graphes et leurs paramètres |
+| scjson (GridCraft), dxf (CADCraft) | les cellules ; les textes du dessin |
+| catalog.snap (LightCraft), stencilcraft | les albums et les chemins des photos ; les calques et textes |
+| blend, blend1… (Blender) | la vignette enregistrée avec le fichier ; à défaut, les noms des scènes, objets et matériaux |
+| stl, obj, ply, glb, gltf, 3mf | le modèle dessiné en volume, sans matériaux ni textures (gltf : seulement s'il contient ses données) |
+| fbx (binaire) | les noms des objets |
+| svg | le dessin (images liées à d'autres fichiers ignorées) |
+| kra, ora, odg, FCStd | l'image enregistrée dans le fichier par le logiciel |
+| tex, bib, rst, org, adoc, po, diff, patch | le début du texte |
+| mp4, mov, m4v, 3gp, avi, wmv, mkv, webm | une image, les dimensions et la durée |
+| mp3, wav, m4a, aac, flac, wma, ogg (128 Mio au plus) | la durée et un bouton Lire / Pause |
+
+Pas d'aperçu pour doc, xls, ppt, xlsb, dwg, cbr, djvu, kfx, max, 3ds, c4d, mb,
+skp, usd, les livres protégés
+par DRM ni les MOBI compressés en HUFF/CDIC. L'image enregistrée par un logiciel
+peut être petite ou en retard sur le dernier état du document. Les modes de fusion rares et les effets de calque de GIMP sont approximés (le panneau
+l'indique) ; un xcf compressé (xcf.gz, xcf.bz2) n'est pas lu. Dans un RTF, les pages de codes par police et les
+alphabets asiatiques ne sont pas décodés. PDF, vidéos et sons sont
+décodés par Windows : un codec absent donne un message. La lecture se fait en mémoire,
+le contenu n'est écrit sur aucun disque.
+
 Dès qu'un fichier est perdu, évitez d'écrire sur son disque : n'y installez rien
 et, si possible, compilez R3C0V3RY avant la perte ou lancez-le depuis un autre disque.
 

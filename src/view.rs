@@ -76,8 +76,8 @@ fn check_label(checked: bool, label: &str) -> String {
 }
 
 /// Place pour les colonnes redimensionnables et « Chemin ».
-fn room(window: &Window) -> f32 {
-    f32::from(window.viewport_size().width) - FIXED_WIDTH
+fn room(window: &Window, panel: f32) -> f32 {
+    f32::from(window.viewport_size().width) - FIXED_WIDTH - panel
 }
 
 impl Recovery {
@@ -215,6 +215,10 @@ impl Recovery {
             .flex_wrap()
             .gap_2()
             .child(self.filter_input(cx))
+            .child(
+                button("preview", check_label(self.panel.open, "Aperçu"), false)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
+            )
             .child(
                 button(
                     "restorable",
@@ -377,7 +381,7 @@ impl Recovery {
             self.resizing = None;
             return;
         }
-        let room = room(window);
+        let room = room(window, self.panel.width());
         let dx = f32::from(event.position.x) - resize.start_x;
         self.widths = resize.start.dragged(resize.column, dx, room);
         cx.notify();
@@ -443,8 +447,29 @@ impl Recovery {
                         .items_center()
                         .cursor_pointer()
                         .when(checked, |d| d.bg(rgb(SELECTED)))
+                        // Repère hors du flux : la ligne reste alignée.
+                        .relative()
+                        .when(self.panel.index() == Some(index), |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(3.))
+                                    .bg(rgb(ACCENT)),
+                            )
+                        })
                         .hover(|s| s.bg(rgb(BORDER)))
-                        .child(cell(CHECK_WIDTH, if checked { "☑" } else { "☐" }))
+                        .child(
+                            cell(CHECK_WIDTH, if checked { "☑" } else { "☐" })
+                                .id("check")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle(index);
+                                    cx.notify();
+                                })),
+                        )
                         .child(cell(self.shown.get(Column::Name), entry.name.clone()))
                         .child(
                             div()
@@ -470,7 +495,12 @@ impl Recovery {
                                 .text_color(rgb(color)),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle(index);
+                            // Panneau ouvert : la ligne montre, la case coche.
+                            if this.panel.open {
+                                this.show_preview(index, cx);
+                            } else {
+                                this.toggle(index);
+                            }
                             cx.notify();
                         })),
                 )
@@ -539,7 +569,11 @@ impl Recovery {
 
 impl Render for Recovery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.shown = self.widths.fitted(room(window));
+        self.shown = self.widths.fitted(room(window, self.panel.width()));
+        for picture in self.panel.take_stale() {
+            // Une image non libérée resterait dans l'atlas jusqu'à la fermeture.
+            let _ = window.drop_image(picture);
+        }
         let list = uniform_list(
             "files",
             self.visible.len(),
@@ -548,6 +582,7 @@ impl Render for Recovery {
         .track_scroll(&self.scroll)
         .size_full();
         if self.confirming {
+            self.panel.pause();
             return self.confirmation(cx);
         }
         div()
@@ -574,9 +609,11 @@ impl Render for Recovery {
             .child(self.scan_bar(cx))
             .child(self.filter_bar(cx))
             .child(
+                div().flex_1().min_h_0().flex().gap_2().child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_w_0()
+                    .h_full()
                     .overflow_hidden()
                     .rounded_md()
                     .border_1()
@@ -592,6 +629,8 @@ impl Render for Recovery {
                             .child(div().flex_1().min_w_0().h_full().child(list))
                             .child(self.scrollbar(cx)),
                     ),
+                )
+                .children(self.preview_panel(cx)),
             )
             .children(self.progress_bar())
             .child(self.footer(cx))
