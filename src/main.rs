@@ -3,6 +3,7 @@
 
 mod app;
 mod carve;
+mod columns;
 mod confirm;
 mod destroy;
 mod detect;
@@ -19,7 +20,9 @@ mod ntfs;
 mod ntfs_scan;
 mod partitions;
 mod plan;
+mod resume;
 mod scan;
+mod scrollbar;
 mod view;
 mod volume;
 mod win;
@@ -46,6 +49,11 @@ fn main() {
     } else {
         None
     };
+    let mut arguments = std::env::args().skip(1);
+    let choices = match (arguments.next().as_deref(), arguments.next()) {
+        (Some(resume::FLAG), Some(code)) => resume::Resume::decode(&code),
+        _ => None,
+    };
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1100.), px(700.)), cx);
         let options = WindowOptions {
@@ -68,6 +76,9 @@ fn main() {
             }),
             None => open(cx, options, |window, cx| {
                 let view = cx.new(app::Recovery::new);
+                if let Some(choices) = choices {
+                    view.update(cx, |this, cx| this.resume(choices, cx));
+                }
                 let weak = view.downgrade();
                 window.on_window_should_close(cx, move |_, cx| {
                     weak.update(cx, |this, cx| this.allow_close(cx))

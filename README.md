@@ -10,13 +10,15 @@ cargo run --release
 ```
 
 Lire un disque exige les droits administrateur : au premier refus, le bouton
-« Relancer en administrateur » apparaît.
+« Relancer en administrateur » apparaît. Le programme relancé reprend vos choix et
+l'analyse.
 
 ## Utiliser
 
 1. Choisir un lecteur, puis **Analyser**. Activer au besoin **Analyse approfondie**
    (signatures), plus longue.
-2. Filtrer par nom ou dossier, cocher les fichiers.
+2. Filtrer par nom ou dossier, cocher les fichiers. Les colonnes se redimensionnent en tirant
+   leurs bordures dans les en-têtes, et la liste a une barre de défilement.
 3. **Restaurer** vers un dossier situé sur un **autre** disque.
 
 Dès qu'un fichier est perdu, évitez d'écrire sur son disque : n'y installez rien

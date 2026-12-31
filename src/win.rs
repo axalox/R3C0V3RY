@@ -188,16 +188,17 @@ pub fn check_destination(source: &Source, folder: &Path) -> io::Result<()> {
 }
 
 /// Relance le programme via l'invite UAC.
-pub fn relaunch_as_admin() -> io::Result<()> {
+pub fn relaunch_as_admin(arguments: &str) -> io::Result<()> {
     let exe = wide(std::env::current_exe()?);
     let verb = wide("runas");
+    let arguments = wide(arguments);
     // SAFETY: chaînes terminées par zéro ; les pointeurs nuls sont permis.
     let code = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             verb.as_ptr(),
             exe.as_ptr(),
-            std::ptr::null(),
+            arguments.as_ptr(),
             std::ptr::null(),
             1,
         )

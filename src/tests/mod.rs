@@ -1,6 +1,7 @@
 //! Tests sur des images de volumes fabriquées en mémoire.
 
 mod carve;
+mod columns;
 mod exfat;
 mod fat;
 mod images;
@@ -8,6 +9,8 @@ mod linux;
 mod list;
 mod ntfs;
 mod plan;
+mod resume;
+mod scrollbar;
 mod sources;
 mod wipe;
 

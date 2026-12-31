@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui::{Context, FocusHandle, PathPromptOptions};
+use gpui::{Context, FocusHandle, PathPromptOptions, UniformListScrollHandle};
 
+use crate::columns::{Resize, Widths};
 use crate::list::{self, Sort, SortKey};
 use crate::plan::Plan;
+use crate::resume::{self, Resume};
 use crate::scan::{Report, Volume};
 use crate::volume::Entry;
 use crate::win::{self, Source};
@@ -53,6 +55,15 @@ pub struct Recovery {
     /// Mot de confirmation saisi.
     pub typed: String,
     pub launch_error: String,
+    pub widths: Widths,
+    /// `widths` adaptées à la fenêtre actuelle.
+    pub shown: Widths,
+    /// Bordure de colonne en cours de glissement.
+    pub resizing: Option<Resize>,
+    /// Défilement de la liste.
+    pub scroll: UniformListScrollHandle,
+    /// Curseur de défilement saisi : écart entre la souris et son haut.
+    pub scrolling: Option<f32>,
 }
 
 impl Recovery {
@@ -78,6 +89,37 @@ impl Recovery {
             confirming: false,
             typed: String::new(),
             launch_error: String::new(),
+            widths: Widths::default(),
+            shown: Widths::default(),
+            resizing: None,
+            scroll: UniformListScrollHandle::new(),
+            scrolling: None,
+        }
+    }
+
+    /// Reprend les choix faits avant la relance, puis relance l'analyse.
+    pub fn resume(&mut self, choices: Resume, cx: &mut Context<Self>) {
+        self.deep = choices.deep;
+        self.restorable_only = choices.restorable_only;
+        self.sort = choices.sort;
+        self.widths = choices.widths;
+        self.filter = choices.filter;
+        self.source = self
+            .sources
+            .iter()
+            .find(|s| resume::key(s) == choices.source)
+            .cloned();
+        self.scan(cx);
+    }
+
+    fn choices(&self) -> Resume {
+        Resume {
+            source: self.source.as_ref().map(resume::key).unwrap_or_default(),
+            deep: self.deep,
+            restorable_only: self.restorable_only,
+            sort: self.sort,
+            widths: self.widths,
+            filter: self.filter.clone(),
         }
     }
 
@@ -204,9 +246,10 @@ impl Recovery {
             return;
         }
         // Hors du fil d'interface : l'invite UAC pompe des messages.
+        let arguments = format!("{} {}", resume::FLAG, self.choices().encode());
         let work = cx
             .background_executor()
-            .spawn(async { win::relaunch_as_admin() });
+            .spawn(async move { win::relaunch_as_admin(&arguments) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {

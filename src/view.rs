@@ -4,13 +4,16 @@ use std::ops::Range;
 use std::sync::atomic::Ordering;
 
 use gpui::{
-    Context, ElementId, KeyDownEvent, SharedString, Stateful, Window, div, prelude::*, px,
-    relative, rgb, uniform_list,
+    Context, ElementId, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, px, relative, rgb, size,
+    uniform_list,
 };
 
 use crate::app::Recovery;
+use crate::columns::{Column, Resize};
 use crate::format;
 use crate::list::{self, SortKey};
+use crate::scrollbar;
 use crate::volume::Health;
 
 pub const BACKGROUND: u32 = 0x0f1115;
@@ -19,16 +22,19 @@ pub const BORDER: u32 = 0x2a2f3a;
 pub const TEXT: u32 = 0xe6e6e6;
 pub const MUTED: u32 = 0x8b93a3;
 const ACCENT: u32 = 0x2f6fed;
+/// Fond d'une ligne ou d'une option cochée.
+const SELECTED: u32 = 0x1e2b4a;
 const WARNING: u32 = 0xe0a030;
 pub const DANGER: u32 = 0xe05050;
 pub const GOOD: u32 = 0x4ec27a;
 
 const CHECK_WIDTH: f32 = 20.;
-const NAME_WIDTH: f32 = 260.;
-const TYPE_WIDTH: f32 = 60.;
-const SIZE_WIDTH: f32 = 90.;
-const DATE_WIDTH: f32 = 90.;
-const HEALTH_WIDTH: f32 = 80.;
+/// Espace entre deux colonnes : c'est là qu'on saisit la bordure.
+const GAP: f32 = 12.;
+const BAR_WIDTH: f32 = 12.;
+/// Largeur de fenêtre qui n'est ni aux colonnes redimensionnables ni à « Chemin » :
+/// marges, bordures, case à cocher et six espaces.
+const FIXED_WIDTH: f32 = 50. + CHECK_WIDTH + 6. * GAP + BAR_WIDTH;
 /// Demi-période du clignotement, en rafraîchissements de 150 ms.
 const BLINK_TICKS: u32 = 4;
 
@@ -54,43 +60,103 @@ fn cell(width: f32, text: impl Into<SharedString>) -> gpui::Div {
     div().w(px(width)).flex_none().truncate().child(text.into())
 }
 
+/// Boutons d'analyse : plus grands, en gras, à contour coloré.
+fn large(id: &'static str, label: impl Into<SharedString>, active: bool) -> Stateful<gpui::Div> {
+    button(id, label, active)
+        .px_5()
+        .py_2()
+        .border_2()
+        .border_color(rgb(ACCENT))
+        .text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+fn check_label(checked: bool, label: &str) -> String {
+    format!("{} {label}", if checked { "☑" } else { "☐" })
+}
+
+/// Place pour les colonnes redimensionnables et « Chemin ».
+fn room(window: &Window) -> f32 {
+    f32::from(window.viewport_size().width) - FIXED_WIDTH
+}
+
 impl Recovery {
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let drives = self.sources.iter().enumerate().map(|(index, source)| {
-            let source = source.clone();
-            button(
-                ("source", index),
-                source.label.clone(),
-                self.source.as_ref() == Some(&source),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.source = Some(source.clone());
-                cx.notify();
-            }))
-        });
-        let deep = button("deep", "Analyse approfondie (signatures)", self.deep).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.deep = !this.deep;
-                cx.notify();
-            }),
-        );
+    /// Une ligne de boutons de sources, avec son intitulé.
+    fn sources_row(
+        &self,
+        title: &'static str,
+        lettered: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let buttons: Vec<_> = self
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source.letter.is_some() == lettered)
+            .map(|(index, source)| {
+                let source = source.clone();
+                button(
+                    ("source", index),
+                    source.label.clone(),
+                    self.source.as_ref() == Some(&source),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.source = Some(source.clone());
+                    cx.notify();
+                }))
+            })
+            .collect();
+        (!buttons.is_empty()).then(|| {
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(150.))
+                        .flex_none()
+                        .py_1()
+                        .text_color(rgb(MUTED))
+                        .child(title),
+                )
+                .child(div().flex_1().flex().flex_wrap().gap_2().children(buttons))
+        })
+    }
+
+    fn scan_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scanning = self.scanning.is_some();
         let lit = scanning && (self.ticks / BLINK_TICKS).is_multiple_of(2);
-        let scan = button("scan", "Analyser", self.source.is_some() && !self.busy)
+        let ready = self.source.is_some() && !self.busy;
+        // Plein quand on peut lancer, simple contour sinon ; clignote pendant le scan.
+        let scan = large("scan", "▶  Analyser", ready)
+            .px_8()
+            .when(!ready, |b| b.text_color(rgb(MUTED)))
+            .when(scanning, |b| {
+                b.border_color(rgb(GOOD)).text_color(rgb(TEXT))
+            })
             .when(lit, |b| b.bg(rgb(GOOD)).text_color(rgb(BACKGROUND)))
             .when(!scanning, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
             });
+        let deep = large(
+            "deep",
+            check_label(self.deep, "Analyse approfondie (signatures)"),
+            false,
+        )
+        .when(self.deep, |b| b.bg(rgb(SELECTED)))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.deep = !this.deep;
+            cx.notify();
+        }));
         div()
             .flex()
             .flex_wrap()
-            .gap_2()
+            .gap_3()
+            .py_1()
             .items_center()
-            .children(drives)
             .child(scan)
             .when(scanning, |d| {
                 d.child(
-                    button("cancel", "Annuler", false)
+                    large("cancel", "Annuler", false)
                         .on_click(cx.listener(|this, _, _, _| this.cancel())),
                 )
             })
@@ -108,6 +174,7 @@ impl Recovery {
             .id("filter")
             .track_focus(&self.focus)
             .flex_1()
+            .min_w(px(320.))
             .px_3()
             .py_1()
             .rounded_md()
@@ -145,16 +212,20 @@ impl Recovery {
     fn filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(self.filter_input(cx))
             .child(
-                button("restorable", "Récupérables seulement", self.restorable_only).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.restorable_only = !this.restorable_only;
-                        this.apply_filter();
-                        cx.notify();
-                    }),
-                ),
+                button(
+                    "restorable",
+                    check_label(self.restorable_only, "Récupérables seulement"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.restorable_only = !this.restorable_only;
+                    this.apply_filter();
+                    cx.notify();
+                })),
             )
             .child(
                 button("all", "Tout cocher / décocher", false).on_click(cx.listener(
@@ -184,11 +255,150 @@ impl Recovery {
             }))
     }
 
+    /// Bordure qu'on tire pour redimensionner `column`.
+    fn handle(&self, column: Column, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let group = SharedString::from(format!("edge-{}", column as usize));
+        div()
+            .id(("edge", column as usize))
+            .group(group.clone())
+            .w(px(GAP))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .cursor_col_resize()
+            .child(
+                div()
+                    .w(px(2.))
+                    .h_full()
+                    .bg(rgb(BORDER))
+                    .group_hover(group, |s| s.bg(rgb(ACCENT))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    this.resizing = Some(Resize {
+                        column,
+                        start_x: f32::from(event.position.x),
+                        start: this.shown,
+                    });
+                }),
+            )
+    }
+
+    /// Hauteur visible, défilement maximal, défilement actuel et haut de la liste.
+    fn scroll_state(&self) -> (f32, f32, f32, f32) {
+        let state = self.scroll.0.borrow();
+        let handle = &state.base_handle;
+        (
+            f32::from(handle.bounds().size.height),
+            f32::from(handle.max_offset().y),
+            -f32::from(handle.offset().y),
+            f32::from(handle.bounds().origin.y),
+        )
+    }
+
+    fn scroll_to(&mut self, mouse: f32, grab: f32, cx: &mut Context<Self>) {
+        let (track, max, _, top) = self.scroll_state();
+        let target = scrollbar::scroll_for(mouse - top - grab, track, max);
+        let state = self.scroll.0.borrow();
+        let x = state.base_handle.offset().x;
+        state.base_handle.set_offset(point(x, px(-target)));
+        cx.notify();
+    }
+
+    /// Curseur saisi à l'endroit cliqué ; ailleurs, il vient se centrer là.
+    fn grab_scrollbar(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let (track, max, scroll, top) = self.scroll_state();
+        let Some((thumb_top, height)) = scrollbar::thumb(track, max, scroll) else {
+            return;
+        };
+        let mouse = f32::from(event.position.y);
+        let inside = mouse - top - thumb_top;
+        let grab = if (0. ..=height).contains(&inside) {
+            inside
+        } else {
+            height / 2.
+        };
+        self.scrolling = Some(grab);
+        self.scroll_to(mouse, grab, cx);
+    }
+
+    fn scrollbar(&self, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        let handle = self.scroll.clone();
+        let held = self.scrolling.is_some();
+        // Dessiné après la liste : les mesures sont celles de cette image.
+        let thumb = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let state = handle.0.borrow();
+                let list = &state.base_handle;
+                let Some((top, height)) = scrollbar::thumb(
+                    f32::from(bounds.size.height),
+                    f32::from(list.max_offset().y),
+                    -f32::from(list.offset().y),
+                ) else {
+                    return;
+                };
+                let area = gpui::Bounds::new(
+                    bounds.origin + point(px(2.), px(top)),
+                    size(bounds.size.width - px(4.), px(height)),
+                );
+                let color = rgb(if held { ACCENT } else { MUTED });
+                window.paint_quad(fill(area, color).corner_radii(px(4.)));
+            },
+        )
+        .size_full();
+        div()
+            .id("scrollbar")
+            .w(px(BAR_WIDTH))
+            .h_full()
+            .flex_none()
+            .bg(rgb(PANEL))
+            .child(thumb)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, _, cx| this.grab_scrollbar(event, cx)),
+            )
+    }
+
+    fn drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(grab) = self.scrolling {
+            if event.pressed_button == Some(MouseButton::Left) {
+                self.scroll_to(f32::from(event.position.y), grab, cx);
+            } else {
+                self.scrolling = None;
+                cx.notify();
+            }
+            return;
+        }
+        let Some(resize) = self.resizing else { return };
+        // Bouton relâché hors de la fenêtre.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.resizing = None;
+            return;
+        }
+        let room = room(window);
+        let dx = f32::from(event.position.x) - resize.start_x;
+        self.widths = resize.start.dragged(resize.column, dx, room);
+        cx.notify();
+    }
+
+    fn sized(
+        &self,
+        key: SortKey,
+        label: &str,
+        column: Column,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        self.column(key, label, cx)
+            .w(px(self.shown.get(column)))
+            .flex_none()
+    }
+
     /// En-têtes, avec la même géométrie que les lignes.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
-            .gap_3()
             .px_3()
             .py_1()
             .border_b_1()
@@ -196,32 +406,19 @@ impl Recovery {
             .bg(rgb(PANEL))
             .text_color(rgb(MUTED))
             .child(cell(CHECK_WIDTH, ""))
-            .child(
-                self.column(SortKey::Name, "Nom", cx)
-                    .w(px(NAME_WIDTH))
-                    .flex_none(),
-            )
+            .child(div().w(px(GAP)).flex_none())
+            .child(self.sized(SortKey::Name, "Nom", Column::Name, cx))
+            .child(self.handle(Column::Name, cx))
             .child(self.column(SortKey::Path, "Chemin", cx).flex_1())
-            .child(
-                self.column(SortKey::Type, "Type", cx)
-                    .w(px(TYPE_WIDTH))
-                    .flex_none(),
-            )
-            .child(
-                self.column(SortKey::Size, "Taille", cx)
-                    .w(px(SIZE_WIDTH))
-                    .flex_none(),
-            )
-            .child(
-                self.column(SortKey::Modified, "Modifié", cx)
-                    .w(px(DATE_WIDTH))
-                    .flex_none(),
-            )
-            .child(
-                self.column(SortKey::Health, "État", cx)
-                    .w(px(HEALTH_WIDTH))
-                    .flex_none(),
-            )
+            .child(self.handle(Column::Type, cx))
+            .child(self.sized(SortKey::Type, "Type", Column::Type, cx))
+            .child(self.handle(Column::Size, cx))
+            .child(self.sized(SortKey::Size, "Taille", Column::Size, cx))
+            .child(self.handle(Column::Date, cx))
+            .child(self.sized(SortKey::Modified, "Modifié", Column::Date, cx))
+            .child(self.handle(Column::Health, cx))
+            .child(self.sized(SortKey::Health, "État", Column::Health, cx))
+            .child(div().w(px(BAR_WIDTH)).flex_none())
     }
 
     fn rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Stateful<gpui::Div>> {
@@ -245,10 +442,10 @@ impl Recovery {
                         .h(px(26.))
                         .items_center()
                         .cursor_pointer()
-                        .when(checked, |d| d.bg(rgb(0x1e2b4a)))
+                        .when(checked, |d| d.bg(rgb(SELECTED)))
                         .hover(|s| s.bg(rgb(BORDER)))
                         .child(cell(CHECK_WIDTH, if checked { "☑" } else { "☐" }))
-                        .child(cell(NAME_WIDTH, entry.name.clone()))
+                        .child(cell(self.shown.get(Column::Name), entry.name.clone()))
                         .child(
                             div()
                                 .flex_1()
@@ -256,10 +453,22 @@ impl Recovery {
                                 .text_color(rgb(MUTED))
                                 .child(entry.path.clone()),
                         )
-                        .child(cell(TYPE_WIDTH, list::extension(&entry.name)))
-                        .child(cell(SIZE_WIDTH, format::size(entry.content.size())))
-                        .child(cell(DATE_WIDTH, format::date(entry.modified)))
-                        .child(cell(HEALTH_WIDTH, entry.health.label()).text_color(rgb(color)))
+                        .child(cell(
+                            self.shown.get(Column::Type),
+                            list::extension(&entry.name),
+                        ))
+                        .child(cell(
+                            self.shown.get(Column::Size),
+                            format::size(entry.content.size()),
+                        ))
+                        .child(cell(
+                            self.shown.get(Column::Date),
+                            format::date(entry.modified),
+                        ))
+                        .child(
+                            cell(self.shown.get(Column::Health), entry.health.label())
+                                .text_color(rgb(color)),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle(index);
                             cx.notify();
@@ -329,12 +538,14 @@ impl Recovery {
 }
 
 impl Render for Recovery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.shown = self.widths.fitted(room(window));
         let list = uniform_list(
             "files",
             self.visible.len(),
             cx.processor(|this, range, _, cx| this.rows(range, cx)),
         )
+        .track_scroll(&self.scroll)
         .size_full();
         if self.confirming {
             return self.confirmation(cx);
@@ -348,27 +559,53 @@ impl Render for Recovery {
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
             .text_sm()
-            .child(self.toolbar(cx))
-            .child(self.destroy_bar(cx))
-            .child(div().text_color(rgb(MUTED)).child(
-                "Analyse et restauration en lecture seule. Sur un SSD (TRIM), un fichier « Bon » peut tout de même être vide : \
-                 vérifiez chaque fichier restauré.",
-            ))
+            .on_mouse_move(cx.listener(Self::drag))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.resizing = None;
+                    if this.scrolling.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .children(self.sources_row("Lecteurs", true, cx))
+            .children(self.sources_row("Partitions sans lettre", false, cx))
+            .child(self.scan_bar(cx))
             .child(self.filter_bar(cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .rounded_md()
                     .border_1()
                     .border_color(rgb(BORDER))
                     .flex()
                     .flex_col()
                     .child(self.header(cx))
-                    .child(div().flex_1().min_h_0().child(list)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(div().flex_1().min_w_0().h_full().child(list))
+                            .child(self.scrollbar(cx)),
+                    ),
             )
             .children(self.progress_bar())
             .child(self.footer(cx))
+            .child(div().text_xs().text_color(rgb(MUTED)).child(
+                "Analyse et restauration en lecture seule. Sur un SSD (TRIM), un fichier « Bon » peut tout de même être vide : \
+                 vérifiez chaque fichier restauré.",
+            ))
+            .child(
+                div()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .child(self.destroy_bar(cx)),
+            )
             .into_any_element()
     }
 }
