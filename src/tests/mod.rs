@@ -3,9 +3,12 @@
 mod carve;
 mod exfat;
 mod fat;
+mod images;
+mod linux;
 mod list;
 mod ntfs;
 mod plan;
+mod sources;
 mod wipe;
 
 use std::io::Cursor;

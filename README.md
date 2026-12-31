@@ -1,6 +1,6 @@
 # R3C0V3RY
 
-Récupération de fichiers supprimés sur un volume NTFS, FAT32 ou exFAT (Windows),
+Récupération de fichiers supprimés sur un volume Windows ou Linux,
 en Rust avec GPUI.
 
 ## Lancer
@@ -33,6 +33,25 @@ détruit peut rester lisible dans les structures du disque.
 
 Les fichiers **déjà** supprimés ne sont pas effacés par cette application.
 
+## Formats
+
+| Format | Niveau | Essayé sur une image réelle |
+|---|---|---|
+| NTFS | noms et contenu | oui |
+| exFAT, FAT32 | noms et contenu | non (images fabriquées par les tests) |
+| FAT12, FAT16 | noms et contenu | oui |
+| ext3, ext4 | noms et contenu, d'après le journal | oui |
+| ext2 | la suppression efface tout : signatures (analyse approfondie) | oui, rien sans signatures |
+| Btrfs | signatures seulement | oui |
+| XFS, APFS, F2FS, HFS+, JFS, ReiserFS, NILFS2 | signatures seulement | non |
+| LUKS, BitLocker (verrouillé), LVM, ZFS | refusés | non |
+
+« Signatures seulement » : ni noms ni dossiers, un volume APFS ou HFS+ chiffré ne donne rien,
+les fichiers encore présents apparaissent aussi, et les fichiers compressés ou rangés dans les métadonnées restent introuvables.
+
+Les partitions sans lettre (Linux, Mac) sont listées sous « Disque N · partition M ».
+**Si Windows propose de formater un tel disque, refusez.**
+
 ## États
 
 | État     | Signification                                            |
@@ -62,7 +81,9 @@ seulement les fichiers d'un seul tenant. Annuler garde ce qui a déjà été tro
 - **exFAT** : fiable pour les fichiers d'un seul tenant, supposé pour les autres.
 - **NTFS** : d'une MFT très fragmentée, seule la première partie est lue
   (« ANALYSE PARTIELLE ») ; les flux alternatifs (ADS) ne sont pas restaurés.
-- FAT12, FAT16, ext4 et APFS ne sont pas gérés.
+- **ext3/4** : le journal est limité ; après beaucoup d'activité, les anciennes copies
+  sont écrasées. Disposition « meta_bg » et données « inline » non gérées.
+- **APFS** : pas de lecture des métadonnées.
 
 ## Essai sans risque
 

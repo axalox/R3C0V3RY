@@ -3,19 +3,52 @@
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
-use crate::volume::{Disk, Entry, Listing, Tick, invalid, write_entry};
-use crate::{carve, exfat, fat, ntfs, ntfs_scan};
+use crate::detect::{self, Other};
+use crate::volume::{Disk, Entry, FreeMap, Listing, Tick, invalid, write_entry};
+use crate::{carve, exfat, ext, ext_scan, fat, ntfs, ntfs_scan};
 
 enum FileSystem {
     Ntfs(ntfs::Boot),
-    Fat32(fat::Boot),
+    Fat(fat::Boot),
     ExFat(exfat::Boot),
+    Ext(ext::Boot),
+    /// Reconnu, mais analysé par signatures seulement.
+    Signatures(&'static str),
 }
 
 /// Résultat d'une analyse.
 pub struct Report {
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
+}
+
+/// Le superbloc d'ext est à la position 1024.
+fn read_ext<R: Read + Seek>(disk: &mut Disk<R>) -> io::Result<Option<ext::Boot>> {
+    let mut superblock = [0; 1024];
+    match disk.read_at(1024, &mut superblock) {
+        Ok(()) => Ok(ext::parse_boot(&superblock)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Tout le volume est à fouiller : on ignore ce qui est occupé.
+fn unmapped(name: &str, length: u64) -> Listing {
+    const CLUSTER: u64 = 4096;
+    let count = length / CLUSTER;
+    Listing {
+        entries: Vec::new(),
+        map: FreeMap {
+            base: 0,
+            cluster: CLUSTER,
+            count,
+            used: vec![0; count.div_ceil(8) as usize],
+        },
+        warnings: vec![format!(
+            "{name} : recherche par signatures seulement (ni noms ni dossiers, et les \
+             fichiers encore présents apparaissent aussi)."
+        )],
+    }
 }
 
 pub struct Volume<R> {
@@ -36,9 +69,21 @@ impl<R: Read + Seek> Volume<R> {
         } else if let Some(boot) = exfat::parse_boot(&sector) {
             (FileSystem::ExFat(boot), boot.sector_size, boot.end())
         } else if let Some(boot) = fat::parse_boot(&sector) {
-            (FileSystem::Fat32(boot), boot.sector_size, boot.end())
+            (FileSystem::Fat(boot), boot.sector_size, boot.end())
+        } else if let Some(boot) = read_ext(&mut disk)? {
+            // 4096 convient aussi aux disques à secteurs de 4 Kio.
+            (FileSystem::Ext(boot), 4096, boot.end())
         } else {
-            return Err(invalid("système de fichiers non géré (NTFS, FAT32, exFAT)"));
+            match detect::detect(&mut disk)? {
+                Some(Other::Carvable(name)) => {
+                    let end = disk.length()?;
+                    (FileSystem::Signatures(name), 4096, end)
+                }
+                Some(Other::Refused(name)) => {
+                    return Err(invalid(&format!("{name} : analyse impossible")));
+                }
+                None => return Err(invalid("système de fichiers non reconnu")),
+            }
         };
         disk.align = sector_size;
         Ok(Self { disk, fs, end })
@@ -47,8 +92,10 @@ impl<R: Read + Seek> Volume<R> {
     fn list(&mut self, progress: &mut Tick) -> io::Result<Listing> {
         match &self.fs {
             FileSystem::Ntfs(boot) => ntfs_scan::scan(&mut self.disk, boot, progress),
-            FileSystem::Fat32(boot) => fat::scan(&mut self.disk, boot, progress),
+            FileSystem::Fat(boot) => fat::scan(&mut self.disk, boot, progress),
             FileSystem::ExFat(boot) => exfat::scan(&mut self.disk, boot, progress),
+            FileSystem::Ext(boot) => ext_scan::scan(&mut self.disk, boot, progress),
+            FileSystem::Signatures(name) => Ok(unmapped(name, self.end)),
         }
     }
 
@@ -66,7 +113,8 @@ impl<R: Read + Seek> Volume<R> {
             map,
             mut warnings,
         } = listing;
-        if deep {
+        // Sans lecture des métadonnées, les signatures sont la seule méthode.
+        if deep || matches!(self.fs, FileSystem::Signatures(_)) {
             let known = entries
                 .iter()
                 .filter_map(|e| Some((e.content.start()?, e.content.size())))

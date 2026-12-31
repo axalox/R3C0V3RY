@@ -1,18 +1,23 @@
-//! R3C0V3RY : récupération de fichiers supprimés (NTFS, FAT32, exFAT).
+//! R3C0V3RY : récupération de fichiers supprimés (NTFS, FAT, exFAT, ext et autres).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod carve;
 mod confirm;
 mod destroy;
+mod detect;
 mod exfat;
+mod ext;
+mod ext_scan;
 mod fat;
 mod format;
 mod formats;
+mod journal;
 mod le;
 mod list;
 mod ntfs;
 mod ntfs_scan;
+mod partitions;
 mod plan;
 mod scan;
 mod view;

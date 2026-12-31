@@ -29,6 +29,11 @@ impl<R: Read + Seek> Disk<R> {
         Self { inner, align: 4096 }
     }
 
+    /// Taille de la source.
+    pub fn length(&mut self) -> io::Result<u64> {
+        self.inner.seek(SeekFrom::End(0))
+    }
+
     pub fn read_at(&mut self, offset: u64, out: &mut [u8]) -> io::Result<()> {
         let start = offset - offset % self.align;
         let end = offset

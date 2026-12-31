@@ -1,4 +1,4 @@
-//! Fichiers supprimés d'un volume FAT32, d'après les répertoires.
+//! Fichiers supprimés d'un volume FAT12, FAT16 ou FAT32, d'après les répertoires.
 
 use std::collections::{HashSet, VecDeque};
 use std::io::{self, Read, Seek};
@@ -28,7 +28,12 @@ pub struct Boot {
     fat_offset: u64,
     data_offset: u64,
     clusters: u64,
+    /// Premier cluster de la racine (FAT32) ; 0 pour la racine fixe.
     root: u32,
+    /// Largeur d'une entrée de table : 12, 16 ou 32 bits.
+    bits: u32,
+    /// Racine fixe de FAT12/16 : position et taille en octets.
+    fixed_root: (u64, u64),
 }
 
 impl Boot {
@@ -37,7 +42,55 @@ impl Boot {
     }
 }
 
+/// FAT12 ou FAT16 : racine de taille fixe, type déduit du nombre de clusters.
+fn parse_small_boot(b: &[u8]) -> Option<Boot> {
+    let sector_size = u64::from(u16_at(b, 11)?);
+    let per_cluster = u64::from(u8_at(b, 13)?);
+    let reserved = u64::from(u16_at(b, 14)?);
+    let fats = u64::from(u8_at(b, 16)?);
+    let root_entries = u64::from(u16_at(b, 17)?);
+    let fat_sectors = u64::from(u16_at(b, 22)?);
+    let total = match u16_at(b, 19)? {
+        0 => u64::from(u32_at(b, 32)?),
+        small => u64::from(small),
+    };
+    let valid = u16_at(b, 510)? == 0xAA55
+        && u8_at(b, 21)? >= 0xF0
+        && sector_size.is_power_of_two()
+        && (512..=4096).contains(&sector_size)
+        && per_cluster.is_power_of_two()
+        && reserved != 0
+        && (1..=2).contains(&fats)
+        && root_entries != 0
+        && fat_sectors != 0;
+    if !valid {
+        return None;
+    }
+    let root_offset = (reserved + fats * fat_sectors) * sector_size;
+    let root_bytes = (root_entries * SLOT as u64).next_multiple_of(sector_size);
+    let data_sectors = (root_offset + root_bytes) / sector_size;
+    let clusters = total.checked_sub(data_sectors)? / per_cluster;
+    let bits = if clusters < 4085 { 12 } else { 16 };
+    let fits = (clusters + 2) * u64::from(bits) <= fat_sectors * sector_size * 8;
+    if clusters == 0 || clusters >= 65525 || !fits {
+        return None;
+    }
+    Some(Boot {
+        sector_size,
+        cluster_size: sector_size * per_cluster,
+        fat_offset: reserved * sector_size,
+        data_offset: data_sectors * sector_size,
+        clusters,
+        root: 0,
+        bits,
+        fixed_root: (root_offset, root_bytes),
+    })
+}
+
 pub fn parse_boot(b: &[u8]) -> Option<Boot> {
+    if u16_at(b, 17)? != 0 {
+        return parse_small_boot(b);
+    }
     let fat32 = u16_at(b, 510)? == 0xAA55 && u16_at(b, 17)? == 0 && u16_at(b, 22)? == 0;
     let sector_size = u64::from(u16_at(b, 11)?);
     let per_cluster = u64::from(u8_at(b, 13)?);
@@ -71,6 +124,8 @@ pub fn parse_boot(b: &[u8]) -> Option<Boot> {
         data_offset: data_sectors * sector_size,
         clusters,
         root: u32_at(b, 44)?,
+        bits: 32,
+        fixed_root: (0, 0),
     })
 }
 
@@ -100,6 +155,37 @@ pub fn read_table<R: Read + Seek>(
     Ok(table)
 }
 
+/// Table FAT12/16 convertie au format 32 bits, marques de fin comprises.
+fn widen(raw: &[u8], bits: u32, count: u64) -> Vec<u32> {
+    let mask: u32 = (1 << bits) - 1;
+    (0..count as usize)
+        .map(|i| {
+            let value = if bits == 16 {
+                u32::from(u16_at(raw, i * 2).unwrap_or(0))
+            } else {
+                let pair = u32::from(u16_at(raw, i * 3 / 2).unwrap_or(0));
+                (pair >> (4 * (i & 1))) & mask
+            };
+            // Cluster défectueux et fin de chaîne.
+            if value >= mask - 8 {
+                value | (FAT_MASK & !mask)
+            } else {
+                value
+            }
+        })
+        .collect()
+}
+
+fn load_table<R: Read + Seek>(disk: &mut Disk<R>, boot: &Boot) -> io::Result<Vec<u32>> {
+    let count = boot.clusters + 2;
+    if boot.bits == 32 {
+        return read_table(disk, boot.fat_offset, count);
+    }
+    let mut raw = vec![0; (count * u64::from(boot.bits)).div_ceil(8) as usize];
+    disk.read_at(boot.fat_offset, &mut raw)?;
+    Ok(widen(&raw, boot.bits, count))
+}
+
 struct Fat {
     boot: Boot,
     table: Vec<u32>,
@@ -108,7 +194,7 @@ struct Fat {
 
 impl Fat {
     fn load<R: Read + Seek>(disk: &mut Disk<R>, boot: Boot) -> io::Result<Self> {
-        let table = read_table(disk, boot.fat_offset, boot.clusters + 2)?;
+        let table = load_table(disk, &boot)?;
         let mut used = vec![0u8; boot.clusters.div_ceil(8) as usize];
         for (index, &next) in table.iter().skip(2).enumerate() {
             if next & FAT_MASK != 0 {
@@ -144,6 +230,12 @@ impl Fat {
 
     /// Répertoire existant : suit la chaîne, protégée contre les boucles.
     fn read_live_dir<R: Read + Seek>(&self, disk: &mut Disk<R>, first: u32) -> io::Result<Vec<u8>> {
+        let (offset, length) = self.boot.fixed_root;
+        if first == 0 && length > 0 {
+            let mut root = vec![0; length as usize];
+            disk.read_at(offset, &mut root)?;
+            return Ok(root);
+        }
         let mut data = Vec::new();
         let mut cluster = first;
         while self.is_cluster(cluster) && (data.len() as u64) < MAX_DIR_BYTES {
@@ -421,7 +513,11 @@ fn explore<R: Read + Seek>(
     } else {
         fat.read_live_dir(disk, folder.cluster)?
     };
-    for slot in parse_directory(&data) {
+    for mut slot in parse_directory(&data) {
+        // En FAT12/16, les 16 bits de poids fort servent à autre chose.
+        if fat.boot.bits != 32 {
+            slot.cluster &= 0xFFFF;
+        }
         let deleted = folder.deleted || slot.deleted;
         if slot.attributes & ATTR_DIRECTORY != 0 {
             let cluster = if deleted {
@@ -450,7 +546,7 @@ pub fn scan<R: Read + Seek>(
     progress: &mut Tick,
 ) -> io::Result<Listing> {
     let fat = Fat::load(disk, *boot)?;
-    if !fat.is_cluster(boot.root) {
+    if boot.bits == 32 && !fat.is_cluster(boot.root) {
         return Err(invalid("répertoire racine FAT32 hors limites"));
     }
     let mut queue = VecDeque::from([Folder {

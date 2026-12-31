@@ -13,7 +13,7 @@ use crate::list::{self, Sort, SortKey};
 use crate::plan::Plan;
 use crate::scan::{Report, Volume};
 use crate::volume::Entry;
-use crate::win;
+use crate::win::{self, Source};
 
 #[derive(Default)]
 pub struct Progress {
@@ -25,12 +25,12 @@ pub struct Progress {
 }
 
 pub struct Recovery {
-    pub drives: Vec<(char, String)>,
+    pub sources: Vec<Source>,
     /// Chercher aussi par signatures.
     pub deep: bool,
-    pub drive: Option<char>,
+    pub source: Option<Source>,
     /// Lecteur d'où proviennent `entries` (peut différer de `drive`).
-    pub scanned: Option<char>,
+    pub scanned: Option<Source>,
     pub entries: Arc<Vec<Entry>>,
     /// Indices de `entries` qui passent le filtre.
     pub visible: Arc<Vec<usize>>,
@@ -58,9 +58,9 @@ pub struct Recovery {
 impl Recovery {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            drives: win::drives(),
+            sources: win::sources(),
             deep: false,
-            drive: None,
+            source: None,
             scanned: None,
             entries: Arc::default(),
             visible: Arc::default(),
@@ -125,7 +125,9 @@ impl Recovery {
     }
 
     pub fn scan(&mut self, cx: &mut Context<Self>) {
-        let Some(letter) = self.drive else { return };
+        let Some(source) = self.source.clone() else {
+            return;
+        };
         if self.busy {
             return;
         }
@@ -138,11 +140,13 @@ impl Recovery {
         self.entries = Arc::default();
         self.selected.clear();
         self.apply_filter();
-        self.status = format!("Analyse de {letter}: …");
+        let name = source.name();
+        self.status = format!("Analyse de {name} …");
 
         let deep = self.deep;
+        let scanned = source.clone();
         let work = cx.background_executor().spawn(async move {
-            let mut volume = Volume::open(win::open_volume(letter)?)?;
+            let mut volume = Volume::open(win::open_source(&scanned)?)?;
             volume.scan(deep, &mut |in_deep, done, total| {
                 progress.in_deep.store(in_deep, Ordering::Relaxed);
                 progress.done.store(done, Ordering::Relaxed);
@@ -155,7 +159,7 @@ impl Recovery {
             let result = work.await;
             // Échec seulement si la fenêtre est fermée : rien à afficher.
             let _ = this.update(cx, |this, cx| {
-                this.finish_scan(letter, result);
+                this.finish_scan(source, result);
                 cx.notify();
             });
         })
@@ -163,20 +167,21 @@ impl Recovery {
         cx.notify();
     }
 
-    fn finish_scan(&mut self, letter: char, result: io::Result<Report>) {
+    fn finish_scan(&mut self, source: Source, result: io::Result<Report>) {
+        let name = source.name();
         self.scanning = None;
         self.busy = false;
         match result {
             Ok(Report { entries, warnings }) => {
                 let good = entries.iter().filter(|e| e.health.is_restorable()).count();
                 self.status = format!(
-                    "{letter}: {} fichiers supprimés trouvés, {good} potentiellement récupérables.",
+                    "{name} {} fichiers trouvés, {good} potentiellement récupérables.",
                     entries.len()
                 );
                 for warning in warnings {
                     self.status += &format!(" {warning}");
                 }
-                self.scanned = Some(letter);
+                self.scanned = Some(source);
                 self.entries = Arc::new(entries);
                 self.apply_filter();
             }
@@ -185,7 +190,7 @@ impl Recovery {
                 self.status =
                     "Accès refusé : lire un disque exige les droits administrateur.".into();
             }
-            Err(e) => self.status = format!("Analyse de {letter}: impossible — {e}"),
+            Err(e) => self.status = format!("Analyse de {name} impossible — {e}"),
         }
     }
 
@@ -216,7 +221,9 @@ impl Recovery {
     }
 
     pub fn restore(&mut self, cx: &mut Context<Self>) {
-        let Some(letter) = self.scanned else { return };
+        let Some(source) = self.scanned.clone() else {
+            return;
+        };
         if self.busy || self.selected.is_empty() {
             return;
         }
@@ -234,9 +241,9 @@ impl Recovery {
                 Ok(Ok(paths)) => match paths.and_then(|p| p.into_iter().next()) {
                     None => "Restauration annulée.".to_string(),
                     Some(folder) => {
-                        let work = cx
-                            .background_executor()
-                            .spawn(async move { restore_all(letter, &entries, &selected, folder) });
+                        let work = cx.background_executor().spawn(async move {
+                            restore_all(&source, &entries, &selected, folder)
+                        });
                         work.await
                             .unwrap_or_else(|e| format!("Restauration impossible : {e}"))
                     }
@@ -275,14 +282,14 @@ fn watch_progress(cx: &mut Context<Recovery>) {
 }
 
 fn restore_all(
-    letter: char,
+    source: &Source,
     entries: &[Entry],
     selected: &[usize],
     folder: PathBuf,
 ) -> io::Result<String> {
-    win::check_destination(letter, &folder)?;
-    let mut volume = Volume::open(win::open_volume(letter)?)?;
-    let is_safe = |f: &std::path::Path| win::check_destination(letter, f);
+    win::check_destination(source, &folder)?;
+    let mut volume = Volume::open(win::open_source(source)?)?;
+    let is_safe = |f: &std::path::Path| win::check_destination(source, f);
     let mut restored = 0;
     let mut failures = Vec::new();
     for entry in selected.iter().filter_map(|&i| entries.get(i)) {

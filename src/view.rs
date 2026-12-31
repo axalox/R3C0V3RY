@@ -56,15 +56,15 @@ fn cell(width: f32, text: impl Into<SharedString>) -> gpui::Div {
 
 impl Recovery {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let drives = self.drives.iter().map(|(letter, fs)| {
-            let letter = *letter;
+        let drives = self.sources.iter().enumerate().map(|(index, source)| {
+            let source = source.clone();
             button(
-                ("drive", letter as usize),
-                format!("{letter}: {fs}"),
-                self.drive == Some(letter),
+                ("source", index),
+                source.label.clone(),
+                self.source.as_ref() == Some(&source),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.drive = Some(letter);
+                this.source = Some(source.clone());
                 cx.notify();
             }))
         });
@@ -76,13 +76,14 @@ impl Recovery {
         );
         let scanning = self.scanning.is_some();
         let lit = scanning && (self.ticks / BLINK_TICKS).is_multiple_of(2);
-        let scan = button("scan", "Analyser", self.drive.is_some() && !self.busy)
+        let scan = button("scan", "Analyser", self.source.is_some() && !self.busy)
             .when(lit, |b| b.bg(rgb(GOOD)).text_color(rgb(BACKGROUND)))
             .when(!scanning, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
             });
         div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .children(drives)
