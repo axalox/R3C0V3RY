@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.png" width="128" alt="Icône de R3C0V3RY : un chien sauveteur tenant un document"></p>
+
 # R3C0V3RY
 
 Récupération de fichiers supprimés sur un volume Windows ou Linux,
