@@ -5,7 +5,40 @@
 Récupération de fichiers supprimés sur un volume Windows ou Linux,
 en Rust avec GPUI.
 
+## Systèmes pris en charge
+
+Les fichiers prêts à l'emploi sont sur la
+[page des releases](https://github.com/axalox/R3C0V3RY/releases/latest).
+
+### Windows 10 et 11
+
+| Architecture | Fichier | Essais |
+| --- | --- | --- |
+| 64 bits (x64) | `R3C0V3RY-x64.exe` | développé et essayé sous Windows 11 |
+| ARM64 | `R3C0V3RY-arm64.exe` | tests automatiques passés sur une ancienne version dans une machine virtuelle Windows 11 ; fenêtre non essayée |
+| 32 bits (x86) | `R3C0V3RY-x86.exe` | compilé, non essayé |
+
+Windows 10 n'a pas été essayé. Windows 7, 8 et 8.1 ne sont pas pris en charge.
+
+### Linux (x86_64)
+
+| Distribution | Essais (version 0.6.0) |
+| --- | --- |
+| Ubuntu 22.04 LTS | installation et démarrage, dans un conteneur |
+| Ubuntu 24.04 LTS | installation et démarrage, dans un conteneur ; analyse, aperçus et restauration sous GNOME en machine virtuelle |
+| Ubuntu 26.04 LTS | installation et démarrage, dans un conteneur |
+| Ubuntu 26.10 | installation et démarrage, dans un conteneur |
+
+Il faut la glibc 2.35 ou plus récente et un pilote Vulkan (`mesa-vulkan-drivers` sous
+Ubuntu). Les autres distributions n'ont pas été essayées ; le paquet `.deb` est prévu pour
+Ubuntu. Il n'y a pas de version Linux ARM64 ni 32 bits, et pas de version macOS.
+
+Les machines virtuelles et conteneurs ne remplacent pas un essai sur du matériel : sous
+Linux, ni disque physique ni vraie carte graphique n'ont été essayés.
+
 ## Lancer
+
+Depuis les sources :
 
 ```
 cargo run --release
