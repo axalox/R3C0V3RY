@@ -21,7 +21,17 @@ l'analyse.
    (signatures), plus longue.
 2. Filtrer par nom ou dossier, cocher les fichiers. Les colonnes se redimensionnent en tirant
    leurs bordures dans les en-têtes, et la liste a une barre de défilement.
-3. **Restaurer** vers un dossier situé sur un **autre** disque.
+3. **Restaurer** vers un dossier situé sur un **autre** disque. Un rapport
+   `rapport-restauration.csv` y liste les fichiers réussis et échoués (avec la raison).
+
+Les boutons **Type**, **Date** et **Taille** restreignent la liste ; un clic passe au choix
+suivant. Un fichier sans date connue est écarté dès qu'un filtre de date est actif.
+
+**Enregistrer l'analyse** écrit la liste dans un fichier `.r3c`, sur un autre disque que celui
+analysé ; **Ouvrir une analyse** la reprend sans analyser de nouveau. La restauration n'est
+acceptée que si le volume a le même numéro de série et la même taille. Le disque a pu changer
+entre-temps : vérifiez les fichiers. Le `.r3c` contient les noms des fichiers et le contenu des
+très petits : ne le partagez pas à la légère.
 
 **Aperçu** ouvre un panneau : cliquer une ligne montre le fichier, la case le coche.
 
@@ -93,15 +103,46 @@ les fichiers encore présents apparaissent aussi, et les fichiers compressés ou
 Les partitions sans lettre (Linux, Mac) sont listées sous « Disque N · partition M ».
 **Si Windows propose de formater un tel disque, refusez.**
 
+## Partitions effacées
+
+Pour une partition supprimée de la table (Gestion des disques, `diskpart clean`…) :
+
+1. Sur la ligne « Partitions effacées », choisir le disque, puis « Analyser ». Le
+   disque est lu en entier hors des partitions actuelles : comptez des heures sur
+   un grand disque. « Annuler » garde ce qui a été trouvé.
+2. Choisir une ligne de « Partitions retrouvées », puis « Analyser ». Tous les
+   fichiers sont listés, ceux qui n'étaient pas supprimés compris.
+3. Restaurer sur un **autre** disque : les dossiers sont recréés. Si une partition
+   actuelle recouvre la partition retrouvée, ses fichiers sont notés « Incertain ».
+
+- Systèmes reconnus : NTFS, FAT12/16/32, exFAT et ext. Un volume BitLocker est
+  signalé mais reste illisible.
+- Si le premier secteur est perdu, la copie de secours de NTFS, FAT32 et exFAT
+  est utilisée ; pour ext, non.
+- « Analyse approfondie » fouille tout le disque, intérieur des partitions comprises, pour
+  une ancienne partition recouverte en partie par une nouvelle.
+- La table des partitions n'est ni réparée ni modifiée.
+- Ce n'est pas un formatage : voir ci-dessous.
+
+## Après un formatage
+
+Lancer une **Analyse approfondie** sur le volume formaté. Les enregistrements de l'ancien
+NTFS qui subsistent dans l'espace libre rendent noms et dossiers, sous
+`(avant formatage)`, notés « Incertain » ; le reste est cherché par signatures.
+
+Essayé sur des images formatées sous Linux (vers NTFS et exFAT), **pas** sur un volume
+formaté par Windows. Un formatage **complet** de Windows (case « formatage rapide » décochée)
+écrit des zéros partout : il ne reste rien. Sur un SSD, TRIM efface en général le contenu.
+
 ## États
 
 | État     | Signification                                            |
 |----------|----------------------------------------------------------|
-| Bon      | Les clusters du fichier sont encore libres               |
+| Bon      | Les clusters du fichier sont libres, ou le fichier était encore présent (partition retrouvée) |
 | Partiel  | Une partie des clusters a été réattribuée                |
 | Incertain | Emplacement supposé : ouvrez le fichier pour le vérifier     |
 | Écrasé   | Tous les clusters ont été réattribués (non restaurable)  |
-| Non géré | Emplacement illisible ; en NTFS, fichier compressé, chiffré (EFS) ou décrit sur plusieurs enregistrements |
+| Non géré | Emplacement illisible ; en NTFS, fichier compressé, chiffré (EFS) ou dont une partie de la description est perdue |
 
 « Bon » n'est pas une garantie : un SSD avec TRIM efface souvent le contenu, et un
 cluster a pu être réutilisé puis libéré. Vérifiez chaque fichier restauré.
@@ -109,7 +150,9 @@ cluster a pu être réutilisé puis libéré. Vérifiez chaque fichier restauré
 ## Signatures
 
 L'analyse approfondie cherche, dans l'espace libre seulement, les débuts de fichiers
-JPEG, PNG, GIF, WAV, AVI, WebP, MP4/MOV/HEIC, ZIP (dont docx, xlsx, pptx) et PDF.
+JPEG, PNG, GIF, WAV, AVI, WebP, MP4/MOV/HEIC, ZIP (dont docx, xlsx, pptx), PDF,
+7z, RAR, MP3, FLAC, MKV/WebM, SQLite, anciens documents Office (doc, xls, ppt, msg),
+Photoshop (psd), Blender non compressé et GIMP (xcf).
 Elle ne retrouve ni le nom ni le dossier (`recupere_<position>.<ext>`), et
 seulement les fichiers d'un seul tenant. Annuler garde ce qui a déjà été trouvé.
 
@@ -120,7 +163,10 @@ seulement les fichiers d'un seul tenant. Annuler garde ce qui a déjà été tro
   partie de l'adresse de départ : elle est devinée. Sans nom long, la première
   lettre du nom est perdue (remplacée par `_`) et les accents peuvent être faux.
 - **exFAT** : fiable pour les fichiers d'un seul tenant, supposé pour les autres.
-- **NTFS** : d'une MFT très fragmentée, seule la première partie est lue
+- **NTFS** : un fichier très fragmenté, décrit sur plusieurs enregistrements, est
+  reconstitué s'ils sont tous encore là ; à la suppression, ils sont souvent vidés. Si seul
+  son nom est perdu, il est listé sous `sans_nom_<numéro>`.
+  D'une MFT très fragmentée, seule la première partie est lue
   (« ANALYSE PARTIELLE ») ; les flux alternatifs (ADS) ne sont pas restaurés.
 - **ext3/4** : le journal est limité ; après beaucoup d'activité, les anciennes copies
   sont écrasées. Disposition « meta_bg » et données « inline » non gérées.

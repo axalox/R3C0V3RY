@@ -239,16 +239,52 @@ fn orphans<R: Read + Seek>(
     Ok(found)
 }
 
+/// Fichier présent : son inode actuel décrit ses blocs.
+fn present_entry<R: Read + Seek>(
+    ext: &Ext,
+    disk: &mut Disk<R>,
+    number: u32,
+    (name, path): (String, String),
+) -> Option<Entry> {
+    let inode = ext
+        .current(disk, number)
+        .filter(|i| i.is_live() && i.is_file())?;
+    let (health, content) = match inode.extents(disk, &ext.boot) {
+        Some(list) => {
+            let health = ext.groups.map.present(&list);
+            let content = Content::Extents {
+                list,
+                size: inode.size,
+                initialized: inode.size,
+            };
+            (health, content)
+        }
+        None => (
+            Health::Unsupported,
+            Content::Unavailable { size: inode.size },
+        ),
+    };
+    Some(Entry {
+        name,
+        path,
+        modified: (u64::from(inode.modified) + EPOCH) * 10_000_000,
+        health,
+        content,
+    })
+}
+
 /// Parcourt l'arborescence, dossiers supprimés compris.
 fn explore<R: Read + Seek>(
     ext: &Ext,
     disk: &mut Disk<R>,
+    present: bool,
     progress: &mut Tick,
 ) -> io::Result<BTreeMap<u32, Entry>> {
     let mut queue = VecDeque::from([(ROOT_INODE, "\\".to_string(), 0)]);
     let mut visited = HashSet::new();
     let mut live_files = HashSet::new();
     let mut deleted: HashMap<u32, (String, String)> = HashMap::new();
+    let mut kept: HashMap<u32, (String, String)> = HashMap::new();
     let mut done = 0;
     while let Some((number, path, depth)) = queue.pop_front() {
         if !visited.insert(number) {
@@ -273,6 +309,10 @@ fn explore<R: Read + Seek>(
                 }
             } else if alive {
                 live_files.insert(entry.inode);
+                if present {
+                    kept.entry(entry.inode)
+                        .or_insert((entry.name, path.clone()));
+                }
             } else {
                 deleted
                     .entry(entry.inode)
@@ -290,6 +330,11 @@ fn explore<R: Read + Seek>(
             entries.insert(number, entry);
         }
     }
+    for (number, named) in kept {
+        if let Some(entry) = present_entry(ext, disk, number, named) {
+            entries.insert(number, entry);
+        }
+    }
     // Inodes supprimés dont le nom a disparu.
     for number in orphans(ext, disk, progress)? {
         if entries.contains_key(&number) || live_files.contains(&number) {
@@ -304,6 +349,7 @@ fn explore<R: Read + Seek>(
 pub fn scan<R: Read + Seek>(
     disk: &mut Disk<R>,
     boot: &Boot,
+    present: bool,
     progress: &mut Tick,
 ) -> io::Result<Listing> {
     let mut ext = Ext {
@@ -328,7 +374,9 @@ pub fn scan<R: Read + Seek>(
     {
         return Err(invalid("répertoire racine illisible"));
     }
-    let entries = explore(&ext, disk, progress)?.into_values().collect();
+    let entries = explore(&ext, disk, present, progress)?
+        .into_values()
+        .collect();
     Ok(Listing {
         entries,
         map: ext.groups.map,

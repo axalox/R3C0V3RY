@@ -1,4 +1,5 @@
 use crate::columns::{Column, MIN_WIDTH, Widths};
+use crate::filters::Filters;
 use crate::list::{Sort, SortKey};
 use crate::partitions::Span;
 use crate::resume::{Resume, key};
@@ -15,6 +16,8 @@ fn choices() -> Resume {
         }),
         widths: Widths::default().dragged(Column::Name, 40., 2000.),
         filter: "photo \"été\" \\ 2025".into(),
+        filters: Filters::new(2, 1, 3),
+        file: "D:\\analyses\\a.r3c".into(),
     }
 }
 
@@ -31,6 +34,8 @@ fn choices_survive_the_round_trip() {
     );
     assert_eq!(back.widths, choices().widths);
     assert_eq!(back.filter, choices().filter);
+    assert_eq!(back.filters, choices().filters);
+    assert_eq!(back.file, choices().file);
 }
 
 #[test]
@@ -58,6 +63,8 @@ fn partitions_are_told_apart() {
             length: 10,
         }),
         label: String::new(),
+        kind: Default::default(),
+        expect: None,
     };
     assert_ne!(key(&at(1)), key(&at(2)));
 }

@@ -12,7 +12,7 @@ const MFT_CLUSTERS: usize = 8;
 const BITMAP_LCN: usize = 12;
 const DATA_LCN: u8 = 20;
 
-fn resident(kind: u32, value: &[u8]) -> Vec<u8> {
+pub(super) fn resident(kind: u32, value: &[u8]) -> Vec<u8> {
     let len = (24 + value.len()).next_multiple_of(8);
     let mut a = vec![0; len];
     a[0..4].copy_from_slice(&kind.to_le_bytes());
@@ -23,7 +23,7 @@ fn resident(kind: u32, value: &[u8]) -> Vec<u8> {
     a
 }
 
-fn non_resident(runs: &[u8], size: u64) -> Vec<u8> {
+pub(super) fn non_resident(runs: &[u8], size: u64) -> Vec<u8> {
     let len = (64 + runs.len()).next_multiple_of(8);
     let mut a = vec![0; len];
     a[0..4].copy_from_slice(&0x80u32.to_le_bytes());
@@ -36,7 +36,7 @@ fn non_resident(runs: &[u8], size: u64) -> Vec<u8> {
     a
 }
 
-fn file_name(name: &str, parent: u64) -> Vec<u8> {
+pub(super) fn file_name(name: &str, parent: u64) -> Vec<u8> {
     let mut v = vec![0; 0x42];
     v[0..8].copy_from_slice(&parent.to_le_bytes());
     v[0x40] = name.encode_utf16().count() as u8;
@@ -45,7 +45,7 @@ fn file_name(name: &str, parent: u64) -> Vec<u8> {
     resident(0x30, &v)
 }
 
-fn record(flags: u16, sequence: u16, attrs: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn record(flags: u16, sequence: u16, attrs: &[Vec<u8>]) -> Vec<u8> {
     let mut r = vec![0; RECORD];
     r[..4].copy_from_slice(b"FILE");
     r[4] = 0x30;
@@ -71,7 +71,7 @@ fn record(flags: u16, sequence: u16, attrs: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// Volume miniature : un dossier « docs » et trois fichiers supprimés.
-fn image() -> Vec<u8> {
+pub(super) fn image() -> Vec<u8> {
     let mut img = vec![0; 32 * CLUSTER];
     img[3..11].copy_from_slice(b"NTFS    ");
     img[0x0B..0x0D].copy_from_slice(&512u16.to_le_bytes());

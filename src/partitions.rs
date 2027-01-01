@@ -11,6 +11,7 @@ use crate::le::{u32_at, u64_at};
 
 const GET_DRIVE_LAYOUT: u32 = 0x0007_0050;
 const GET_LENGTH: u32 = 0x0007_405C;
+const GET_GEOMETRY: u32 = 0x0007_00A0;
 const GET_VOLUME_EXTENTS: u32 = 0x0056_0000;
 const HEADER: usize = 48;
 const RECORD: usize = 144;
@@ -104,6 +105,19 @@ pub fn all() -> Vec<(u32, Span)> {
         .collect()
 }
 
+/// Disques physiques et leur taille.
+pub fn disks() -> Vec<(u32, u64)> {
+    (0..MAX_DISKS)
+        .filter_map(|disk| {
+            let file = query(&format!("\\\\.\\PhysicalDrive{disk}")).ok()?;
+            let mut data = [0; 256];
+            control(&file, GET_GEOMETRY, &mut data).ok()?;
+            Some((disk, u64_at(&data, 24)?))
+        })
+        .filter(|&(_, size)| size >= SMALLEST)
+        .collect()
+}
+
 /// Plages occupées par le volume `name` (`\\.\X:` ou `\\?\Volume{…}`).
 pub fn spans_of(name: &str) -> io::Result<Vec<Span>> {
     let mut data = [0; 8 + 16 * 24];
@@ -128,12 +142,21 @@ pub fn length_of(volume: &File) -> io::Result<u64> {
     Ok(u64::from_le_bytes(data))
 }
 
+/// Les `len` premiers octets sont lus à la position `from`, où se trouve la
+/// copie de secours d'un secteur de démarrage perdu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Redirect {
+    pub from: u64,
+    pub len: u64,
+}
+
 /// Fenêtre d'un disque : la position 0 est le début de la partition.
 pub struct Window<R> {
     inner: R,
     start: u64,
     length: u64,
     at: u64,
+    copy: Option<Redirect>,
 }
 
 impl<R: Read + Seek> Window<R> {
@@ -143,18 +166,31 @@ impl<R: Read + Seek> Window<R> {
             start,
             length,
             at: 0,
+            copy: None,
         }
+    }
+
+    pub fn redirect(mut self, copy: Option<Redirect>) -> Self {
+        self.copy = copy;
+        self
     }
 }
 
 impl<R: Read + Seek> Read for Window<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let left = self.length.saturating_sub(self.at);
-        let size = left.min(buffer.len() as u64) as usize;
+        let mut size = left.min(buffer.len() as u64) as usize;
         if size == 0 {
             return Ok(0);
         }
-        self.inner.seek(SeekFrom::Start(self.start + self.at))?;
+        let mut from = self.at;
+        if let Some(copy) = self.copy
+            && self.at < copy.len
+        {
+            from += copy.from;
+            size = size.min((copy.len - self.at) as usize);
+        }
+        self.inner.seek(SeekFrom::Start(self.start + from))?;
         let read = self.inner.read(&mut buffer[..size])?;
         self.at += read as u64;
         Ok(read)

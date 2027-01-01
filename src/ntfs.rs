@@ -5,6 +5,8 @@ use crate::le::{bytes, u8_at, u16_at, u32_at, u64_at};
 
 const FIXUP_STRIDE: usize = 512;
 const ATTR_ATTRIBUTE_LIST: u32 = 0x20;
+const ATTR_REPARSE_POINT: u32 = 0xC0;
+const REPARSE_WOF: u32 = 0x8000_0017;
 const ATTR_FILE_NAME: u32 = 0x30;
 const ATTR_DATA: u32 = 0x80;
 const ATTR_END: u32 = 0xFFFF_FFFF;
@@ -156,6 +158,11 @@ pub struct Record {
     pub name: Option<FileName>,
     pub data: Option<Data>,
     pub has_attribute_list: bool,
+    /// Suite du contenu, pour un fichier décrit sur plusieurs enregistrements :
+    /// premier cluster virtuel et plages.
+    pub fragments: Vec<(u64, Vec<Run>)>,
+    /// Numéro que l'enregistrement se donne lui-même (NTFS 3.1).
+    pub number: u32,
 }
 
 /// Référence MFT : 48 bits de numéro, 16 bits de séquence.
@@ -214,6 +221,16 @@ fn parse_data(attr: &[u8]) -> Option<Data> {
     })
 }
 
+/// Morceau d'un contenu non résident qui ne commence pas au début du fichier.
+fn later_fragment(attr: &[u8]) -> Option<(u64, Vec<Run>)> {
+    let first = u64_at(attr, 0x10)?;
+    if u8_at(attr, 8)? == 0 || first == 0 {
+        return None;
+    }
+    let runs = usize::from(u16_at(attr, 0x20)?);
+    Some((first, decode_runs(attr.get(runs..)?)?))
+}
+
 pub fn parse_record(raw: &[u8]) -> Option<Record> {
     let rec = apply_fixups(raw)?;
     let flags = u16_at(&rec, 0x16)?;
@@ -225,8 +242,11 @@ pub fn parse_record(raw: &[u8]) -> Option<Record> {
         name: None,
         data: None,
         has_attribute_list: false,
+        fragments: Vec::new(),
+        number: u32_at(&rec, 0x2C)?,
     };
     let mut best_namespace = None;
+    let mut compressed_by_windows = false;
     let mut off = usize::from(u16_at(&rec, 0x14)?);
     while let Some(kind) = u32_at(&rec, off) {
         if kind == ATTR_END {
@@ -249,10 +269,22 @@ pub fn parse_record(raw: &[u8]) -> Option<Record> {
                 }
             }
             // Attribut $DATA sans nom = contenu principal (pas un flux alternatif).
-            ATTR_DATA if u8_at(attr, 9)? == 0 => record.data = parse_data(attr),
+            ATTR_DATA if u8_at(attr, 9)? == 0 => match later_fragment(attr) {
+                Some(fragment) => record.fragments.push(fragment),
+                None => record.data = parse_data(attr).or(record.data),
+            },
+            ATTR_REPARSE_POINT => {
+                compressed_by_windows |= resident_value(attr)
+                    .and_then(|v| u32_at(v, 0))
+                    .is_some_and(|tag| tag == REPARSE_WOF);
+            }
             _ => {}
         }
         off += len;
+    }
+    // Le flux principal d'un fichier « WOF » n'est qu'un trou : des zéros.
+    if compressed_by_windows && let Some(Data::NonResident { size, .. }) = record.data {
+        record.data = Some(Data::Unsupported { size });
     }
     Some(record)
 }

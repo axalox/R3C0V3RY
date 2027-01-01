@@ -10,13 +10,16 @@ use std::time::Duration;
 use gpui::{Context, FocusHandle, PathPromptOptions, UniformListScrollHandle};
 
 use crate::columns::{Resize, Widths};
+use crate::filters::Filters;
 use crate::list::{self, Sort, SortKey};
 use crate::plan::Plan;
 use crate::preview_view::Panel;
+use crate::report::{self, Outcome};
 use crate::resume::{self, Resume};
 use crate::scan::{Report, Volume};
+use crate::tools_view;
 use crate::volume::Entry;
-use crate::win::{self, Source};
+use crate::win::{self, Kind, Source};
 
 #[derive(Default)]
 pub struct Progress {
@@ -25,6 +28,8 @@ pub struct Progress {
     pub cancel: AtomicBool,
     /// Phase de recherche par signatures.
     pub in_deep: AtomicBool,
+    /// Recherche de partitions effacées.
+    pub partitions: bool,
 }
 
 pub struct Recovery {
@@ -40,6 +45,10 @@ pub struct Recovery {
     pub selected: BTreeSet<usize>,
     pub filter: String,
     pub restorable_only: bool,
+    /// Type, date et taille.
+    pub filters: Filters,
+    /// Analyse enregistrée affichée.
+    pub loaded: Option<PathBuf>,
     /// `None` : ordre du scan.
     pub sort: Option<Sort>,
     pub status: String,
@@ -81,6 +90,8 @@ impl Recovery {
             selected: BTreeSet::new(),
             filter: String::new(),
             restorable_only: true,
+            filters: Filters::default(),
+            loaded: None,
             sort: None,
             status: "Choisissez un lecteur puis lancez l'analyse.".into(),
             needs_admin: false,
@@ -108,6 +119,11 @@ impl Recovery {
         self.sort = choices.sort;
         self.widths = choices.widths;
         self.filter = choices.filter;
+        self.filters = choices.filters;
+        if !choices.file.is_empty() {
+            self.load_scan(choices.file.into(), cx);
+            return;
+        }
         self.source = self
             .sources
             .iter()
@@ -124,16 +140,24 @@ impl Recovery {
             sort: self.sort,
             widths: self.widths,
             filter: self.filter.clone(),
+            filters: self.filters,
+            file: self
+                .loaded
+                .as_ref()
+                .and_then(|p| p.to_str())
+                .unwrap_or_default()
+                .to_string(),
         }
     }
 
     pub fn apply_filter(&mut self) {
-        self.visible = Arc::new(list::visible(
-            &self.entries,
-            &self.filter,
-            self.restorable_only,
-            self.sort,
-        ));
+        let mut visible =
+            list::visible(&self.entries, &self.filter, self.restorable_only, self.sort);
+        if self.filters.is_active() {
+            let now = tools_view::now();
+            visible.retain(|&i| self.filters.matches(&self.entries[i], now));
+        }
+        self.visible = Arc::new(visible);
         // Ne jamais restaurer une ligne que l'utilisateur ne voit plus.
         let shown: BTreeSet<usize> = self.visible.iter().copied().collect();
         self.selected = self.selected.intersection(&shown).copied().collect();
@@ -175,10 +199,16 @@ impl Recovery {
     }
 
     pub fn scan(&mut self, cx: &mut Context<Self>) {
-        let Some(source) = self.source.clone() else {
+        let Some(mut source) = self.source.clone() else {
             return;
         };
+        // Une nouvelle analyse part du disque présent, quel qu'il soit.
+        source.expect = None;
         if self.busy {
+            return;
+        }
+        if source.kind == Kind::Disk {
+            self.find_partitions(source, cx);
             return;
         }
         let progress = Arc::new(Progress::default());
@@ -187,6 +217,7 @@ impl Recovery {
         self.ticks = 0;
         self.needs_admin = false;
         self.scanned = None;
+        self.loaded = None;
         self.entries = Arc::default();
         self.selected.clear();
         self.apply_filter();
@@ -197,6 +228,10 @@ impl Recovery {
         let scanned = source.clone();
         let work = cx.background_executor().spawn(async move {
             let mut volume = Volume::open(win::open_source(&scanned)?)?;
+            // Sur une partition effacée, les fichiers ne sont pas marqués supprimés.
+            if let Kind::Lost { covered, .. } = scanned.kind {
+                volume.include_present(covered);
+            }
             volume.scan(deep, &mut |in_deep, done, total| {
                 progress.in_deep.store(in_deep, Ordering::Relaxed);
                 progress.done.store(done, Ordering::Relaxed);
@@ -217,12 +252,93 @@ impl Recovery {
         cx.notify();
     }
 
-    fn finish_scan(&mut self, source: Source, result: io::Result<Report>) {
+    fn find_partitions(&mut self, source: Source, cx: &mut Context<Self>) {
+        self.loaded = None;
+        let progress = Arc::new(Progress {
+            partitions: true,
+            ..Progress::default()
+        });
+        self.scanning = Some(progress.clone());
+        self.busy = true;
+        self.ticks = 0;
+        self.needs_admin = false;
+        self.status = format!(
+            "Recherche des partitions effacées du {} (long sur un grand disque ; \
+             « Annuler » garde les résultats) …",
+            source.name()
+        );
+        let everywhere = self.deep;
+        let searched = source.clone();
+        let work = cx.background_executor().spawn(async move {
+            win::find_lost(&searched, everywhere, &mut |done, total| {
+                progress.done.store(done, Ordering::Relaxed);
+                progress.total.store(total, Ordering::Relaxed);
+                !progress.cancel.load(Ordering::Relaxed)
+            })
+        });
+        watch_progress(cx);
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            // Échec seulement si la fenêtre est fermée : rien à afficher.
+            let _ = this.update(cx, |this, cx| {
+                this.finish_search(source, result);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish_search(&mut self, disk: Source, result: io::Result<(Vec<Source>, Vec<String>)>) {
+        self.scanning = None;
+        self.busy = false;
+        let name = disk.name();
+        match result {
+            Ok((found, warnings)) => {
+                let number = disk.span.map(|s| s.disk);
+                self.sources.retain(|s| {
+                    !matches!(s.kind, Kind::Lost { .. }) || s.span.map(|p| p.disk) != number
+                });
+                self.status = if found.is_empty() {
+                    format!("{name} : aucune partition effacée trouvée.")
+                } else {
+                    format!(
+                        "{name} : {} partition(s) retrouvée(s). Choisissez-en une puis « Analyser ».",
+                        found.len()
+                    )
+                };
+                if !self.deep {
+                    self.status += " Une partition attendue manque ? Cochez « Analyse \
+                                    approfondie » pour fouiller tout le disque.";
+                }
+                for warning in warnings {
+                    self.status += &format!(" {warning}");
+                }
+                if let Some(first) = found.first() {
+                    self.source = Some(first.clone());
+                }
+                self.sources.extend(found);
+            }
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                self.needs_admin = true;
+                self.status =
+                    "Accès refusé : lire un disque exige les droits administrateur.".into();
+            }
+            Err(e) => self.status = format!("Recherche sur le {name} impossible — {e}"),
+        }
+    }
+
+    fn finish_scan(&mut self, mut source: Source, result: io::Result<Report>) {
         let name = source.name();
         self.scanning = None;
         self.busy = false;
         match result {
-            Ok(Report { entries, warnings }) => {
+            Ok(Report {
+                entries,
+                warnings,
+                identity,
+            }) => {
+                source.expect = identity;
                 let good = entries.iter().filter(|e| e.health.is_restorable()).count();
                 self.status = format!(
                     "{name} {} fichiers trouvés, {good} potentiellement récupérables.",
@@ -340,21 +456,39 @@ fn restore_all(
 ) -> io::Result<String> {
     win::check_destination(source, &folder)?;
     let mut volume = Volume::open(win::open_source(source)?)?;
-    let is_safe = |f: &std::path::Path| win::check_destination(source, f);
-    let mut restored = 0;
-    let mut failures = Vec::new();
-    for entry in selected.iter().filter_map(|&i| entries.get(i)) {
-        match volume.restore(entry, &folder, &is_safe) {
-            Ok(_) => restored += 1,
-            Err(e) => failures.push(format!("{} ({e})", entry.name)),
-        }
+    if let Kind::Lost { covered, .. } = source.kind {
+        volume.include_present(covered);
     }
+    let is_safe = |f: &std::path::Path| win::check_destination(source, f);
+    let mut outcomes = Vec::new();
+    for entry in selected.iter().filter_map(|&i| entries.get(i)) {
+        let result = volume
+            .restore(entry, &folder, &is_safe)
+            .map_err(|e| e.to_string());
+        outcomes.push(Outcome { entry, result });
+    }
+    let restored = outcomes.iter().filter(|o| o.result.is_ok()).count();
     let mut message = format!(
         "{restored} fichier(s) restauré(s) dans {}.",
         folder.display()
     );
-    if let Some(first) = failures.first() {
-        message += &format!(" {} échec(s), dont {first}.", failures.len());
+    let first = outcomes
+        .iter()
+        .find_map(|o| Some((o, o.result.as_ref().err()?)));
+    if let Some((failed, error)) = first {
+        message += &format!(
+            " {} échec(s), dont {} ({error}).",
+            outcomes.len() - restored,
+            failed.entry.name
+        );
+    }
+    // Un rapport manquant n'annule pas la restauration.
+    match is_safe(&folder).and_then(|()| report::write(&folder, &outcomes)) {
+        Ok(path) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            message += &format!(" Rapport : {name}.");
+        }
+        Err(e) => message += &format!(" Rapport non écrit : {e}."),
     }
     Ok(message)
 }

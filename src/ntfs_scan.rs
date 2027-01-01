@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Seek};
 
-use crate::ntfs::{self, Boot, Data, Record, Run};
+use crate::ntfs::{self, Boot, Data, FileName, Record, Run};
 use crate::volume::{
     CHUNK, Content, Disk, Entry, Extent, FreeMap, Health, Listing, Tick, cancelled, invalid,
     read_extents,
@@ -18,10 +18,11 @@ const MAX_DEPTH: usize = 64;
 pub fn scan<R: Read + Seek>(
     disk: &mut Disk<R>,
     boot: &Boot,
+    present: bool,
     progress: &mut Tick,
 ) -> io::Result<Listing> {
     let (runs, total) = mft_layout(disk, boot)?;
-    let found = read_mft(disk, boot, (&runs, total), progress)?;
+    let found = read_mft(disk, boot, (&runs, total), present, progress)?;
     let map = free_map(disk, boot, found.bitmap.clone())?;
     let mut warnings = Vec::new();
     if found.read < total {
@@ -68,9 +69,13 @@ fn read_mft<R: Read + Seek>(
     disk: &mut Disk<R>,
     boot: &Boot,
     (runs, total): (&[Run], u64),
+    present: bool,
     progress: &mut Tick,
 ) -> io::Result<Found> {
-    let mut found = Found::default();
+    let mut found = Found {
+        present,
+        ..Found::default()
+    };
     let mut pending = Vec::new();
     let mut chunk = vec![0; CHUNK];
     for extent in extents(runs, boot.cluster_size) {
@@ -130,7 +135,59 @@ fn free_map<R: Read + Seek>(
 }
 
 /// Nom et référence du parent d'un dossier, avec sa séquence et son état.
-type Directories = HashMap<u64, (u16, bool, Option<(String, u64)>)>;
+pub(crate) type Directories = HashMap<u64, (u16, bool, Option<(String, u64)>)>;
+
+/// Contenu apporté par les enregistrements d'extension d'un fichier.
+#[derive(Default)]
+pub(crate) struct Extra {
+    name: Option<FileName>,
+    data: Option<Data>,
+    fragments: Vec<(u64, Vec<Run>)>,
+}
+
+/// Extensions rangées par (numéro, séquence attendue) de l'enregistrement de base.
+#[derive(Default)]
+pub(crate) struct Extensions(HashMap<(u64, u16), Extra>);
+
+impl Extensions {
+    pub(crate) fn add(&mut self, record: Record) {
+        let extra = self
+            .0
+            .entry(ntfs::split_reference(record.base))
+            .or_default();
+        extra.name = extra.name.take().or(record.name);
+        extra.data = extra.data.take().or(record.data);
+        extra.fragments.extend(record.fragments);
+    }
+
+    /// Complète l'enregistrement de base `number` et rend ses morceaux dans l'ordre.
+    pub(crate) fn join(&mut self, number: u64, record: &mut Record) {
+        // La suppression incrémente la séquence de l'enregistrement.
+        let sequence = if record.in_use {
+            record.sequence
+        } else {
+            record.sequence.wrapping_sub(1)
+        };
+        if let Some(extra) = self.0.remove(&(number, sequence)) {
+            record.name = record.name.take().or(extra.name);
+            record.data = record.data.take().or(extra.data);
+            record.fragments.extend(extra.fragments);
+        }
+        let Some(Data::NonResident { runs, .. }) = &mut record.data else {
+            return;
+        };
+        record.fragments.sort_by_key(|f| f.0);
+        let mut next = runs.iter().fold(0u64, |n, r| n.saturating_add(r.len));
+        for (first, more) in record.fragments.drain(..) {
+            // Un morceau manque : le fichier restera incomplet, donc « Non géré ».
+            if first != next {
+                break;
+            }
+            next = more.iter().fold(next, |n, r| n.saturating_add(r.len));
+            runs.extend(more);
+        }
+    }
+}
 
 /// Ce qu'on retient des enregistrements MFT au fil de la lecture.
 #[derive(Default)]
@@ -138,7 +195,10 @@ struct Found {
     read: u64,
     bitmap: Option<Data>,
     directories: Directories,
-    deleted: Vec<Record>,
+    /// Fichiers à proposer, avec leur numéro d'enregistrement.
+    files: Vec<(u64, Record)>,
+    present: bool,
+    extensions: Extensions,
 }
 
 impl Found {
@@ -151,30 +211,59 @@ impl Found {
         if number == BITMAP_RECORD {
             self.bitmap = record.data.clone();
         }
-        if record.base != 0 || record.name.is_none() {
+        if record.base != 0 {
+            if self.present || !record.in_use {
+                self.extensions.add(record);
+            }
             return;
         }
         if record.is_dir {
-            let name = record.name.map(|n| (n.name, n.parent));
-            self.directories
-                .insert(number, (record.sequence, record.in_use, name));
-        } else if !record.in_use && number >= FIRST_USER_RECORD {
-            self.deleted.push(record);
+            if let Some(n) = record.name {
+                self.directories.insert(
+                    number,
+                    (record.sequence, record.in_use, Some((n.name, n.parent))),
+                );
+            }
+        } else if (self.present || !record.in_use)
+            && number >= FIRST_USER_RECORD
+            && (record.name.is_some() || record.has_attribute_list)
+        {
+            self.files.push((number, record));
         }
     }
 
     fn into_entries(self, map: &FreeMap) -> Vec<Entry> {
-        let directories = self.directories;
-        self.deleted
+        let Found {
+            directories,
+            files,
+            mut extensions,
+            ..
+        } = self;
+        files
             .into_iter()
-            .filter_map(|record| {
-                let name = record.name?;
+            .filter_map(|(number, mut record)| {
+                extensions.join(number, &mut record);
+                let in_use = record.in_use;
+                // Un fichier réparti dont le nom a été effacé reste restaurable.
+                let nameless = !in_use && record.has_attribute_list && record.data.is_some();
+                let name = record.name.or_else(|| {
+                    nameless.then(|| FileName {
+                        parent: 0,
+                        name: format!("sans_nom_{number}"),
+                        modified: 0,
+                    })
+                })?;
+                let path = folder_of(name.parent, &directories);
+                // Métafichiers rangés dans `$Extend`.
+                if in_use && path.starts_with("\\$Extend") {
+                    return None;
+                }
                 let content = content_of(record.data, map.cluster);
                 Some(Entry {
-                    path: folder_of(name.parent, &directories),
+                    path,
                     name: name.name,
                     modified: name.modified,
-                    health: assess(&content, map),
+                    health: assess(&content, map, in_use),
                     content,
                 })
             })
@@ -182,7 +271,7 @@ impl Found {
     }
 }
 
-fn content_of(data: Option<Data>, cluster: u64) -> Content {
+pub(crate) fn content_of(data: Option<Data>, cluster: u64) -> Content {
     match data {
         Some(Data::Resident(bytes)) => Content::Resident(bytes),
         Some(Data::NonResident {
@@ -195,27 +284,32 @@ fn content_of(data: Option<Data>, cluster: u64) -> Content {
             initialized,
         },
         Some(Data::Unsupported { size }) => Content::Unavailable { size },
-        // Contenu décrit dans un enregistrement d'extension : non géré.
         None => Content::Unavailable { size: 0 },
     }
 }
 
-fn assess(content: &Content, map: &FreeMap) -> Health {
+pub(crate) fn assess(content: &Content, map: &FreeMap, present: bool) -> Health {
     match content {
         Content::Resident(_) => Health::Good,
         Content::Extents { list, size, .. } => {
             let covered = list.iter().fold(0u64, |sum, e| sum.saturating_add(e.len));
-            if covered < *size {
+            // Que des trous (fichier resté en ligne) : rien à restaurer que des zéros.
+            let empty = *size > 0 && list.iter().all(|e| e.offset.is_none());
+            if covered < *size || empty {
                 return Health::Unsupported;
             }
-            map.assess(list, false)
+            if present {
+                map.present(list)
+            } else {
+                map.assess(list, false)
+            }
         }
         Content::Unavailable { .. } => Health::Unsupported,
     }
 }
 
 /// Reconstruit le dossier d'origine ; « ? » si le parent a été réutilisé.
-fn folder_of(mut parent: u64, directories: &Directories) -> String {
+pub(crate) fn folder_of(mut parent: u64, directories: &Directories) -> String {
     let mut parts = Vec::new();
     for _ in 0..MAX_DEPTH {
         let (number, sequence) = ntfs::split_reference(parent);

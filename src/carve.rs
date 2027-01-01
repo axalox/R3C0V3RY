@@ -1,9 +1,10 @@
 //! Récupération par signatures dans l'espace libre.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use crate::formats::{self, Kind, Probe};
+use crate::remnants::Remnants;
 use crate::volume::{CHUNK, Content, Disk, Entry, Extent, FreeMap, Health, Tick};
 
 /// Dossier fictif des fichiers retrouvés sans métadonnées.
@@ -49,12 +50,16 @@ struct Carver<'a, R> {
     disk: &'a mut Disk<R>,
     map: &'a FreeMap,
     known: &'a HashSet<(u64, u64)>,
+    /// Taille du fichier connu à chaque début.
+    starts: HashMap<u64, u64>,
     progress: &'a mut Tick<'a>,
     cancelled: bool,
     entries: Vec<Entry>,
     unreadable: u64,
     /// Premier cluster après le dernier fichier retrouvé.
     resume: u64,
+    /// Anciens enregistrements NTFS vus pendant la lecture.
+    remnants: &'a mut Remnants,
 }
 
 impl<R: Read + Seek> Carver<'_, R> {
@@ -76,7 +81,7 @@ impl<R: Read + Seek> Carver<'_, R> {
         }
         if let Some((length, extension)) = found {
             // Déjà listé avec le même contenu : ne pas le répéter.
-            if !self.known.contains(&(offset, length)) {
+            if !self.listed(offset, length, extension) {
                 self.entries.push(carved_entry(offset, length, extension));
             }
             self.resume = index + length.div_ceil(self.map.cluster);
@@ -98,6 +103,7 @@ impl<R: Read + Seek> Carver<'_, R> {
                 }
             }
         }
+        self.remnants.look(&buffer[..bytes]);
         for i in 0..count {
             let at = (i * cluster) as usize;
             let index = first + i;
@@ -111,11 +117,26 @@ impl<R: Read + Seek> Carver<'_, R> {
     }
 }
 
+impl<R: Read + Seek> Carver<'_, R> {
+    /// Fichier déjà listé d'après les métadonnées.
+    fn listed(&self, offset: u64, length: u64, extension: &str) -> bool {
+        // Ces formats n'écrivent pas leur longueur : la mesure peut différer un peu.
+        let loose = matches!(extension, "mp3" | "flac" | "xcf");
+        self.known.contains(&(offset, length))
+            || loose
+                && self
+                    .starts
+                    .get(&offset)
+                    .is_some_and(|size| size.abs_diff(length) <= 64 << 10)
+    }
+}
+
 /// `known` : débuts et tailles des fichiers déjà retrouvés grâce aux métadonnées.
 pub fn carve<R: Read + Seek>(
     disk: &mut Disk<R>,
     map: &FreeMap,
     known: &HashSet<(u64, u64)>,
+    remnants: &mut Remnants,
     progress: &mut Tick,
 ) -> Carved {
     let per_chunk = (CHUNK as u64 / map.cluster).max(1);
@@ -124,11 +145,13 @@ pub fn carve<R: Read + Seek>(
         disk,
         map,
         known,
+        starts: known.iter().copied().collect(),
         progress,
         cancelled: false,
         entries: Vec::new(),
         unreadable: 0,
         resume: 0,
+        remnants,
     };
     let mut warnings = Vec::new();
     let mut index = 0;

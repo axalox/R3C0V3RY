@@ -11,12 +11,12 @@ const CHAINED: u8 = 0x01;
 const DIR: u8 = 0x10;
 
 /// Un secteur par cluster ; table d'allocation en 2, racine en 4.
-struct ExFat {
-    data: Vec<u8>,
+pub(super) struct ExFat {
+    pub(super) data: Vec<u8>,
 }
 
 impl ExFat {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut data = vec![0; (HEAP_SECTOR + CLUSTERS) * SECTOR];
         data[3..11].copy_from_slice(b"EXFAT   ");
         for (at, value) in [
@@ -38,22 +38,22 @@ impl ExFat {
         fs
     }
 
-    fn link(&mut self, cluster: u32, next: u32) {
+    pub(super) fn link(&mut self, cluster: u32, next: u32) {
         let at = FAT_SECTOR * SECTOR + cluster as usize * 4;
         self.data[at..at + 4].copy_from_slice(&next.to_le_bytes());
     }
 
-    fn write(&mut self, cluster: u32, bytes: &[u8]) {
+    pub(super) fn write(&mut self, cluster: u32, bytes: &[u8]) {
         let at = (HEAP_SECTOR + cluster as usize - 2) * SECTOR;
         self.data[at..at + bytes.len()].copy_from_slice(bytes);
     }
 
-    fn allocate(&mut self, cluster: u32) {
+    pub(super) fn allocate(&mut self, cluster: u32) {
         let bit = cluster as usize - 2;
         self.data[HEAP_SECTOR * SECTOR + bit / 8] |= 1 << (bit % 8);
     }
 
-    fn root(&mut self, sets: &[Vec<u8>]) {
+    pub(super) fn root(&mut self, sets: &[Vec<u8>]) {
         let mut bitmap = vec![0; 32];
         bitmap[0] = 0x81;
         bitmap[20] = 2;
@@ -64,18 +64,18 @@ impl ExFat {
     }
 }
 
-struct Set<'a> {
+pub(super) struct Set<'a> {
     name: &'a str,
     attributes: u8,
     flags: u8,
     first: u32,
     valid: u64,
     size: u64,
-    deleted: bool,
+    pub(super) deleted: bool,
 }
 
 impl Set<'_> {
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         let units: Vec<u16> = self.name.encode_utf16().collect();
         let names = units.len().div_ceil(15);
         let mut set = vec![0; (2 + names) * 32];
@@ -104,7 +104,7 @@ impl Set<'_> {
     }
 }
 
-fn file(name: &str, flags: u8, first: u32, size: u64) -> Set<'_> {
+pub(super) fn file(name: &str, flags: u8, first: u32, size: u64) -> Set<'_> {
     Set {
         name,
         attributes: 0,

@@ -3,6 +3,7 @@
 use std::io::{Read, Seek};
 
 use crate::le::u32_at;
+use crate::signatures;
 use crate::volume::Disk;
 
 const WINDOW: usize = 64 << 10;
@@ -69,16 +70,16 @@ impl<'a, R: Read + Seek> Probe<'a, R> {
         self.buffer.get((pos - self.at) as usize..)
     }
 
-    fn array<const N: usize>(&mut self, pos: u64) -> Option<[u8; N]> {
+    pub(crate) fn array<const N: usize>(&mut self, pos: u64) -> Option<[u8; N]> {
         self.view(pos, N)?.get(..N)?.try_into().ok()
     }
 
-    fn byte(&mut self, pos: u64) -> Option<u8> {
+    pub(crate) fn byte(&mut self, pos: u64) -> Option<u8> {
         self.array::<1>(pos).map(|b| b[0])
     }
 
     /// Première occurrence de `needle` à partir de `from`, avant `until`.
-    fn find(&mut self, needle: &[u8], mut from: u64, until: u64) -> Option<u64> {
+    pub(crate) fn find(&mut self, needle: &[u8], mut from: u64, until: u64) -> Option<u64> {
         let until = until.min(self.limit);
         while from + needle.len() as u64 <= until {
             let view = self.view(from, needle.len())?;
@@ -101,6 +102,16 @@ pub enum Kind {
     Mp4,
     Zip,
     Pdf,
+    SevenZip,
+    Rar,
+    Mp3,
+    Flac,
+    Matroska,
+    Sqlite,
+    Compound,
+    Photoshop,
+    Blender,
+    Gimp,
 }
 
 /// Reconnaît un format à ses 16 premiers octets.
@@ -115,6 +126,16 @@ pub fn detect(head: &[u8]) -> Option<Kind> {
         h if h.get(4..8) == Some(b"ftyp") => Kind::Mp4,
         h if h.starts_with(b"PK\x03\x04") => Kind::Zip,
         h if h.starts_with(b"%PDF-") => Kind::Pdf,
+        h if h.starts_with(b"7z\xBC\xAF\x27\x1C") => Kind::SevenZip,
+        h if h.starts_with(b"Rar!\x1a\x07") => Kind::Rar,
+        h if h.starts_with(b"fLaC\0\0\0\x22") || h.starts_with(b"fLaC\x80\0\0\x22") => Kind::Flac,
+        [0x1A, 0x45, 0xDF, 0xA3, ..] => Kind::Matroska,
+        h if h.starts_with(b"SQLite format 3\0") => Kind::Sqlite,
+        h if h.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") => Kind::Compound,
+        h if h.starts_with(b"8BPS\0") => Kind::Photoshop,
+        h if h.starts_with(b"BLENDER") => Kind::Blender,
+        h if h.starts_with(b"gimp xcf ") => Kind::Gimp,
+        h if signatures::is_mp3(h) => Kind::Mp3,
         _ => return None,
     })
 }
@@ -131,6 +152,16 @@ impl Kind {
                 "zip", "docx", "xlsx", "pptx", "odt", "ods", "odp", "jar", "apk",
             ],
             Kind::Pdf => &["pdf"],
+            Kind::SevenZip => &["7z"],
+            Kind::Rar => &["rar"],
+            Kind::Mp3 => &["mp3"],
+            Kind::Flac => &["flac"],
+            Kind::Matroska => &["mkv", "mka", "webm"],
+            Kind::Sqlite => &["sqlite", "sqlite3"],
+            Kind::Compound => &["doc", "xls", "ppt", "msg", "msi"],
+            Kind::Photoshop => &["psd", "psb"],
+            Kind::Blender => &["blend", "blend1", "blend2"],
+            Kind::Gimp => &["xcf"],
         };
         list.contains(&extension)
     }
@@ -138,7 +169,11 @@ impl Kind {
     pub fn max_size(self) -> u64 {
         match self {
             Kind::Jpeg | Kind::Png | Kind::Gif => 100 * MIB,
-            Kind::Pdf => 512 * MIB,
+            Kind::Pdf | Kind::Compound => 512 * MIB,
+            Kind::Mp3 => 256 * MIB,
+            Kind::Flac | Kind::Gimp => 1024 * MIB,
+            Kind::Photoshop | Kind::Blender => 2048 * MIB,
+            Kind::SevenZip | Kind::Rar | Kind::Matroska | Kind::Sqlite => 16 * 1024 * MIB,
             Kind::Zip => 1024 * MIB,
             Kind::Riff | Kind::Mp4 => 16 * 1024 * MIB,
         }
@@ -154,6 +189,16 @@ impl Kind {
             Kind::Mp4 => mp4(p)?,
             Kind::Zip => zip(p)?,
             Kind::Pdf => (pdf(p)?, "pdf"),
+            Kind::SevenZip => (signatures::seven_zip(p)?, "7z"),
+            Kind::Rar => (signatures::rar(p)?, "rar"),
+            Kind::Mp3 => (signatures::mp3(p)?, "mp3"),
+            Kind::Flac => (signatures::flac(p)?, "flac"),
+            Kind::Matroska => signatures::matroska(p)?,
+            Kind::Sqlite => (signatures::sqlite(p)?, "sqlite"),
+            Kind::Compound => signatures::compound(p)?,
+            Kind::Photoshop => (signatures::photoshop(p)?, "psd"),
+            Kind::Blender => (signatures::blender(p)?, "blend"),
+            Kind::Gimp => (signatures::gimp(p)?, "xcf"),
         };
         (found.0 <= p.limit).then_some(found)
     }

@@ -1,11 +1,14 @@
 //! Ouverture d'un volume, analyse et restauration.
 
+use std::collections::HashSet;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use crate::detect::{self, Other};
 use crate::entry_reader::EntryReader;
-use crate::volume::{Disk, Entry, FreeMap, Listing, Tick, invalid, write_entry};
+use crate::identity::Identity;
+use crate::remnants::{REMNANT_PATH, Remnants};
+use crate::volume::{Disk, Entry, FreeMap, Health, Listing, Tick, invalid, sanitize, write_entry};
 use crate::{carve, exfat, ext, ext_scan, fat, ntfs, ntfs_scan};
 
 enum FileSystem {
@@ -21,6 +24,8 @@ enum FileSystem {
 pub struct Report {
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
+    /// Reconnaît ce volume lors d'une restauration ultérieure.
+    pub identity: Option<Identity>,
 }
 
 /// Le superbloc d'ext est à la position 1024.
@@ -57,6 +62,10 @@ pub struct Volume<R> {
     fs: FileSystem,
     /// Fin de la zone de données, en octets.
     end: u64,
+    /// Lister aussi les fichiers non supprimés (partition retrouvée).
+    present: bool,
+    /// Une partition actuelle occupe une partie de la place.
+    covered: bool,
 }
 
 impl<R: Read + Seek> Volume<R> {
@@ -87,15 +96,28 @@ impl<R: Read + Seek> Volume<R> {
             }
         };
         disk.align = sector_size;
-        Ok(Self { disk, fs, end })
+        Ok(Self {
+            disk,
+            fs,
+            end,
+            present: false,
+            covered: false,
+        })
+    }
+
+    /// Pour une partition retrouvée : tous les fichiers sont listés et restaurés
+    /// dans leurs dossiers. `covered` : une partie a pu être réécrite.
+    pub fn include_present(&mut self, covered: bool) {
+        self.present = true;
+        self.covered = covered;
     }
 
     fn list(&mut self, progress: &mut Tick) -> io::Result<Listing> {
         match &self.fs {
-            FileSystem::Ntfs(boot) => ntfs_scan::scan(&mut self.disk, boot, progress),
-            FileSystem::Fat(boot) => fat::scan(&mut self.disk, boot, progress),
-            FileSystem::ExFat(boot) => exfat::scan(&mut self.disk, boot, progress),
-            FileSystem::Ext(boot) => ext_scan::scan(&mut self.disk, boot, progress),
+            FileSystem::Ntfs(boot) => ntfs_scan::scan(&mut self.disk, boot, self.present, progress),
+            FileSystem::Fat(boot) => fat::scan(&mut self.disk, boot, self.present, progress),
+            FileSystem::ExFat(boot) => exfat::scan(&mut self.disk, boot, self.present, progress),
+            FileSystem::Ext(boot) => ext_scan::scan(&mut self.disk, boot, self.present, progress),
             FileSystem::Signatures(name) => Ok(unmapped(name, self.end)),
         }
     }
@@ -120,13 +142,44 @@ impl<R: Read + Seek> Volume<R> {
                 .iter()
                 .filter_map(|e| Some((e.content.start()?, e.content.size())))
                 .collect();
-            let carved = carve::carve(&mut self.disk, &map, &known, &mut |done, total| {
-                progress(true, done, total)
-            });
+            let mut remnants = Remnants::default();
+            let mut carved = carve::carve(
+                &mut self.disk,
+                &map,
+                &known,
+                &mut remnants,
+                &mut |done, total| progress(true, done, total),
+            );
+            let (old, old_warnings) = remnants.into_entries(&mut self.disk, &map, self.end);
+            // Un fichier retrouvé avec son nom n'est pas répété sans lui.
+            let named: HashSet<u64> = old
+                .iter()
+                .filter(|e| e.health.is_restorable())
+                .filter_map(|e| e.content.start())
+                .collect();
+            carved
+                .entries
+                .retain(|e| e.content.start().is_none_or(|at| !named.contains(&at)));
             warnings.extend(carved.warnings);
+            warnings.extend(old_warnings);
+            entries.extend(old);
             entries.extend(carved.entries);
         }
-        Ok(Report { entries, warnings })
+        if self.covered {
+            for entry in entries.iter_mut().filter(|e| e.health == Health::Good) {
+                entry.health = Health::Uncertain;
+            }
+            warnings.push(
+                "Une partition actuelle recouvre une partie de celle-ci : vérifiez chaque fichier."
+                    .to_string(),
+            );
+        }
+        let identity = self.disk.identity().ok();
+        Ok(Report {
+            entries,
+            warnings,
+            identity,
+        })
     }
 
     /// Lecture à accès direct d'`entry`, pour les aperçus.
@@ -142,6 +195,19 @@ impl<R: Read + Seek> Volume<R> {
         is_safe: &dyn Fn(&Path) -> io::Result<()>,
     ) -> io::Result<PathBuf> {
         is_safe(folder)?;
-        write_entry(&mut self.disk, entry, folder, self.end)
+        let mut target = folder.to_path_buf();
+        // Une partition entière à plat serait inutilisable.
+        if self.present || entry.path.starts_with(REMNANT_PATH) {
+            for part in entry.path.split('\\').filter(|p| !p.is_empty()) {
+                target.push(sanitize(part));
+                match std::fs::create_dir(&target) {
+                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+                    _ => {}
+                }
+                // Un dossier existant peut être un lien vers le disque analysé.
+                is_safe(&target)?;
+            }
+        }
+        write_entry(&mut self.disk, entry, &target, self.end)
     }
 }

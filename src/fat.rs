@@ -7,7 +7,7 @@ use crate::carve::matches_extension;
 use crate::format::dos_to_filetime;
 use crate::le::{u8_at, u16_at, u32_at};
 use crate::volume::{
-    CHUNK, Content, Disk, Entry, Extent, FreeMap, Listing, Tick, cancelled, invalid,
+    CHUNK, Content, Disk, Entry, Extent, FreeMap, Listing, Tick, cancelled, invalid, push_extent,
 };
 
 const SLOT: usize = 32;
@@ -501,10 +501,46 @@ fn entry_of<R: Read + Seek>(disk: &mut Disk<R>, fat: &Fat, slot: Slot, folder: &
     }
 }
 
+/// Fichier présent : sa chaîne est intacte, on la suit.
+fn present_entry(fat: &Fat, slot: Slot, folder: &Folder) -> Entry {
+    let needed = slot.size.div_ceil(fat.boot.cluster_size);
+    let mut list = Vec::new();
+    let mut cluster = slot.cluster;
+    let mut count = 0;
+    while count < needed && fat.is_cluster(cluster) {
+        push_extent(&mut list, fat.offset(cluster), fat.boot.cluster_size);
+        cluster = fat.table[cluster as usize] & FAT_MASK;
+        count += 1;
+    }
+    let size = slot.size;
+    let (health, content) = if count == needed {
+        let health = fat.map.present(&list);
+        let content = Content::Extents {
+            list,
+            size,
+            initialized: size,
+        };
+        (health, content)
+    } else {
+        (
+            crate::volume::Health::Unsupported,
+            Content::Unavailable { size },
+        )
+    };
+    Entry {
+        name: slot.name,
+        path: folder.path.clone(),
+        modified: slot.modified,
+        health,
+        content,
+    }
+}
+
 fn explore<R: Read + Seek>(
     disk: &mut Disk<R>,
     fat: &Fat,
     folder: &Folder,
+    present: bool,
     queue: &mut VecDeque<Folder>,
     entries: &mut Vec<Entry>,
 ) -> io::Result<()> {
@@ -533,8 +569,12 @@ fn explore<R: Read + Seek>(
                     depth: folder.depth + 1,
                 });
             }
-        } else if deleted && slot.size > 0 {
-            entries.push(entry_of(disk, fat, slot, folder));
+        } else if slot.size > 0 {
+            if deleted {
+                entries.push(entry_of(disk, fat, slot, folder));
+            } else if present {
+                entries.push(present_entry(fat, slot, folder));
+            }
         }
     }
     Ok(())
@@ -543,6 +583,7 @@ fn explore<R: Read + Seek>(
 pub fn scan<R: Read + Seek>(
     disk: &mut Disk<R>,
     boot: &Boot,
+    present: bool,
     progress: &mut Tick,
 ) -> io::Result<Listing> {
     let fat = Fat::load(disk, *boot)?;
@@ -564,7 +605,7 @@ pub fn scan<R: Read + Seek>(
         if !visited.insert(folder.cluster) {
             continue;
         }
-        if explore(disk, &fat, &folder, &mut queue, &mut entries).is_err() {
+        if explore(disk, &fat, &folder, present, &mut queue, &mut entries).is_err() {
             unreadable += 1;
         }
         if !progress(done, done + queue.len() as u64) {

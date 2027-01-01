@@ -15,6 +15,7 @@ use crate::format;
 use crate::list::{self, SortKey};
 use crate::scrollbar;
 use crate::volume::Health;
+use crate::win::{Kind, Source};
 
 pub const BACKGROUND: u32 = 0x0f1115;
 pub const PANEL: u32 = 0x1a1d24;
@@ -85,14 +86,14 @@ impl Recovery {
     fn sources_row(
         &self,
         title: &'static str,
-        lettered: bool,
+        shown: fn(&Source) -> bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let buttons: Vec<_> = self
             .sources
             .iter()
             .enumerate()
-            .filter(|(_, source)| source.letter.is_some() == lettered)
+            .filter(|(_, source)| shown(source))
             .map(|(index, source)| {
                 let source = source.clone();
                 button(
@@ -535,7 +536,9 @@ impl Recovery {
                 let total = p.total.load(Ordering::Relaxed);
                 let done = p.done.load(Ordering::Relaxed);
                 let percent = (done * 100).checked_div(total).unwrap_or(0);
-                let phase = if p.in_deep.load(Ordering::Relaxed) {
+                let phase = if p.partitions {
+                    "disque"
+                } else if p.in_deep.load(Ordering::Relaxed) {
                     "signatures"
                 } else {
                     "fichiers supprimés"
@@ -549,7 +552,7 @@ impl Recovery {
             .flex()
             .gap_3()
             .items_center()
-            .child(div().flex_1().child(status))
+            .child(div().flex_1().min_w(px(0.)).child(status))
             .when(self.needs_admin, |d| {
                 d.child(
                     button("admin", "Relancer en administrateur", true)
@@ -604,10 +607,21 @@ impl Render for Recovery {
                     }
                 }),
             )
-            .children(self.sources_row("Lecteurs", true, cx))
-            .children(self.sources_row("Partitions sans lettre", false, cx))
+            .children(self.sources_row("Lecteurs", |s| s.letter.is_some(), cx))
+            .children(self.sources_row(
+                "Partitions sans lettre",
+                |s| s.letter.is_none() && s.kind == Kind::Volume,
+                cx,
+            ))
+            .children(self.sources_row("Partitions effacées", |s| s.kind == Kind::Disk, cx))
+            .children(self.sources_row(
+                "Partitions retrouvées",
+                |s| matches!(s.kind, Kind::Lost { .. }),
+                cx,
+            ))
             .child(self.scan_bar(cx))
             .child(self.filter_bar(cx))
+            .child(self.tools_bar(cx))
             .child(
                 div().flex_1().min_h_0().flex().gap_2().child(
                 div()

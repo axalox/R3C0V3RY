@@ -102,6 +102,13 @@ impl ExFat {
         (clusters, next == END_OF_CHAIN)
     }
 
+    /// La chaîne complète d'un fichier présent n'est pas une supposition.
+    fn has_chain(&self, stream: Stream) -> bool {
+        let count = stream.size.div_ceil(self.boot.cluster_size);
+        let (chain, ended) = self.chain(stream.first, count);
+        !stream.contiguous && ended && chain.len() as u64 == count
+    }
+
     /// Plages d'un flux, et si leur emplacement est une supposition.
     fn extents(&self, stream: Stream) -> Option<(Vec<Extent>, bool)> {
         let size = self.boot.cluster_size;
@@ -272,11 +279,17 @@ fn load<R: Read + Seek>(disk: &mut Disk<R>, boot: Boot) -> io::Result<ExFat> {
     Ok(fs)
 }
 
-fn entry_of(fs: &ExFat, item: Item, path: &str) -> Entry {
+fn entry_of(fs: &ExFat, item: Item, path: &str, live: bool) -> Entry {
     let size = item.stream.size;
     let (health, content) = match fs.extents(item.stream) {
         Some((list, guessed)) => (
-            fs.map.assess(&list, guessed),
+            if live && (!guessed || fs.has_chain(item.stream)) {
+                fs.map.present(&list)
+            } else if live {
+                Health::Uncertain
+            } else {
+                fs.map.assess(&list, guessed)
+            },
             Content::Extents {
                 list,
                 size,
@@ -306,6 +319,7 @@ fn explore<R: Read + Seek>(
     disk: &mut Disk<R>,
     fs: &ExFat,
     folder: &Folder,
+    present: bool,
     queue: &mut VecDeque<Folder>,
     entries: &mut Vec<Entry>,
 ) -> io::Result<()> {
@@ -324,8 +338,8 @@ fn explore<R: Read + Seek>(
                     depth: folder.depth + 1,
                 });
             }
-        } else if deleted && item.stream.size > 0 {
-            entries.push(entry_of(fs, item, &folder.path));
+        } else if (deleted || present) && item.stream.size > 0 {
+            entries.push(entry_of(fs, item, &folder.path, !deleted));
         }
     }
     Ok(())
@@ -334,6 +348,7 @@ fn explore<R: Read + Seek>(
 pub fn scan<R: Read + Seek>(
     disk: &mut Disk<R>,
     boot: &Boot,
+    present: bool,
     progress: &mut Tick,
 ) -> io::Result<Listing> {
     let fs = load(disk, *boot)?;
@@ -357,7 +372,7 @@ pub fn scan<R: Read + Seek>(
         if !visited.insert(folder.stream.first) {
             continue;
         }
-        if explore(disk, &fs, &folder, &mut queue, &mut entries).is_err() {
+        if explore(disk, &fs, &folder, present, &mut queue, &mut entries).is_err() {
             unreadable += 1;
         }
         if !progress(done, done + queue.len() as u64) {

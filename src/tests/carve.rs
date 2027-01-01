@@ -106,7 +106,13 @@ fn run<R: Read + Seek>(source: R, map: &FreeMap, known: &[(u64, u64)]) -> Carved
     let mut disk = Disk::new(source);
     disk.align = CLUSTER as u64;
     let known: HashSet<(u64, u64)> = known.iter().copied().collect();
-    carve(&mut disk, map, &known, &mut |_, _| true)
+    carve(
+        &mut disk,
+        map,
+        &known,
+        &mut Default::default(),
+        &mut |_, _| true,
+    )
 }
 
 fn found(carved: &Carved) -> Vec<(u64, u64, String)> {
@@ -164,9 +170,13 @@ fn cancelling_keeps_what_was_found() {
     disk.align = CLUSTER as u64;
 
     // Annule au point d'étape qui suit la lecture du bloc.
-    let carved = carve(&mut disk, &free_map(), &HashSet::new(), &mut |done, _| {
-        done != CLUSTERS as u64
-    });
+    let carved = carve(
+        &mut disk,
+        &free_map(),
+        &HashSet::new(),
+        &mut Default::default(),
+        &mut |done, _| done != CLUSTERS as u64,
+    );
 
     assert_eq!(carved.entries.len(), 1);
     assert!(carved.warnings[0].contains("interrompue"));
@@ -189,10 +199,16 @@ fn cancelling_during_a_long_measurement_keeps_earlier_finds() {
     disk.align = CLUSTER as u64;
     let mut calls = Vec::new();
 
-    let carved = carve(&mut disk, &free_map(), &HashSet::new(), &mut |done, _| {
-        calls.push(done);
-        done != 8
-    });
+    let carved = carve(
+        &mut disk,
+        &free_map(),
+        &HashSet::new(),
+        &mut Default::default(),
+        &mut |done, _| {
+            calls.push(done);
+            done != 8
+        },
+    );
 
     assert_eq!(carved.entries.len(), 1);
     assert!(carved.warnings[0].contains("interrompue"));

@@ -1,6 +1,7 @@
 //! Socle commun aux systèmes de fichiers : lectures, états et restauration.
 //! La source n'est jamais écrite.
 
+use crate::identity::{self, Identity};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -30,6 +31,13 @@ impl<R: Read + Seek> Disk<R> {
     }
 
     /// Taille de la source.
+    pub fn identity(&mut self) -> io::Result<Identity>
+    where
+        R: Read + Seek,
+    {
+        identity::read(&mut self.inner)
+    }
+
     pub fn length(&mut self) -> io::Result<u64> {
         self.inner.seek(SeekFrom::End(0))
     }
@@ -79,6 +87,20 @@ impl FreeMap {
 
     pub fn end(&self) -> u64 {
         self.offset(self.count)
+    }
+
+    /// Fichier encore présent : ses clusters sont occupés par lui-même.
+    pub fn present(&self, extents: &[Extent]) -> Health {
+        let inside = extents.iter().all(|e| {
+            e.offset.is_none_or(|o| {
+                o >= self.base && o.checked_add(e.len).is_some_and(|end| end <= self.end())
+            })
+        });
+        if inside {
+            Health::Good
+        } else {
+            Health::Unsupported
+        }
     }
 
     /// Compare les clusters d'un fichier supprimé à ceux aujourd'hui alloués.
@@ -142,6 +164,17 @@ impl Health {
 pub struct Extent {
     pub offset: Option<u64>,
     pub len: u64,
+}
+
+/// Ajoute une plage, en la joignant à la précédente si elles se suivent.
+pub fn push_extent(list: &mut Vec<Extent>, offset: u64, len: u64) {
+    match list.last_mut() {
+        Some(last) if last.offset.is_some_and(|o| o + last.len == offset) => last.len += len,
+        _ => list.push(Extent {
+            offset: Some(offset),
+            len,
+        }),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -302,7 +335,7 @@ pub fn sanitize(name: &str) -> String {
 }
 
 /// Ne remplace jamais un fichier existant : ajoute « (1) », « (2) »…
-fn create_unique(folder: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+pub fn create_unique(folder: &Path, name: &str) -> io::Result<(PathBuf, File)> {
     let (stem, ext) = match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, ""),

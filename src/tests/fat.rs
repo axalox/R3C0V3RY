@@ -9,14 +9,14 @@ const RESERVED: usize = 32;
 const EOC: u32 = 0x0FFF_FFFF;
 const DIR: u8 = 0x10;
 
-struct Fat {
-    data: Vec<u8>,
+pub(super) struct Fat {
+    pub(super) data: Vec<u8>,
     start: usize,
 }
 
 impl Fat {
     /// Volume à un secteur par cluster ; la racine occupe le cluster 2.
-    fn new(clusters: usize) -> Self {
+    pub(super) fn new(clusters: usize) -> Self {
         let fat_sectors = ((clusters + 2) * 4).div_ceil(SECTOR);
         let total = RESERVED + fat_sectors + clusters;
         let mut data = vec![0; total * SECTOR];
@@ -37,7 +37,7 @@ impl Fat {
         fat
     }
 
-    fn link(&mut self, cluster: u32, next: u32) {
+    pub(super) fn link(&mut self, cluster: u32, next: u32) {
         let at = RESERVED * SECTOR + cluster as usize * 4;
         self.data[at..at + 4].copy_from_slice(&next.to_le_bytes());
     }
@@ -46,17 +46,17 @@ impl Fat {
         self.start + (cluster as usize - 2) * SECTOR
     }
 
-    fn write(&mut self, cluster: u32, bytes: &[u8]) {
+    pub(super) fn write(&mut self, cluster: u32, bytes: &[u8]) {
         let at = self.offset(cluster);
         self.data[at..at + bytes.len()].copy_from_slice(bytes);
     }
 
-    fn directory(&mut self, cluster: u32, entries: &[Vec<u8>]) {
+    pub(super) fn directory(&mut self, cluster: u32, entries: &[Vec<u8>]) {
         self.write(cluster, &entries.concat());
     }
 }
 
-fn short(name: &[u8; 11], attributes: u8, cluster: u32, size: u32) -> Vec<u8> {
+pub(super) fn short(name: &[u8; 11], attributes: u8, cluster: u32, size: u32) -> Vec<u8> {
     let mut e = vec![0; 32];
     e[..11].copy_from_slice(name);
     e[11] = attributes;
