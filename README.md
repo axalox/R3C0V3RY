@@ -73,6 +73,20 @@ le contenu n'est écrit sur aucun disque.
 Dès qu'un fichier est perdu, évitez d'écrire sur son disque : n'y installez rien
 et, si possible, compilez R3C0V3RY avant la perte ou lancez-le depuis un autre disque.
 
+## Mises à jour
+
+Au démarrage, R3C0V3RY demande à GitHub s'il existe une version plus récente, sans rien écrire
+sur le disque (`R3C0V3RY_NO_MAJ=1` coupe cette vérification). Rien n'est téléchargé sans deux
+clics sur le bouton en bas à droite : le premier rappelle sur quel disque la mise à jour écrira.
+L'exécutable n'est installé que si son empreinte figure dans un manifeste signé ; l'application
+redémarre ensuite, et revient à l'ancienne version si la nouvelle ne démarre pas.
+
+Les versions jusqu'à la 0.4.0 ne savent pas se mettre à jour.
+
+Publication : compiler les exécutables de `release/`, puis
+`python tools/signer_publication.py signer --cle CHEMIN.pem --version N.N.N` et joindre à la
+release GitHub les trois exécutables, `R3C0V3RY.manifeste` et `R3C0V3RY.manifeste.sig`.
+
 ## Détruire définitivement
 
 - **Ajouter des fichiers à détruire** : fichiers encore présents, écrasés puis supprimés.

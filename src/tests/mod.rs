@@ -43,7 +43,7 @@ fn summary(entries: &[Entry]) -> Vec<(&str, &str, Health)> {
         .collect()
 }
 
-fn temp_folder(name: &str) -> PathBuf {
+pub(crate) fn temp_folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("r3c0v3ry-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();

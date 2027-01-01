@@ -21,6 +21,7 @@ mod filters;
 mod format;
 mod formats;
 mod html;
+mod http;
 mod identity;
 mod journal;
 mod le;
@@ -54,6 +55,8 @@ mod scrollbar;
 mod signatures;
 mod svg;
 mod tools_view;
+mod update;
+mod update_view;
 mod view;
 mod volume;
 mod win;
@@ -109,6 +112,10 @@ fn main() {
             }),
             None => open(cx, options, |window, cx| {
                 let view = cx.new(app::Recovery::new);
+                update::clean_up();
+                if std::env::var_os("R3C0V3RY_NO_MAJ").is_none() {
+                    view.update(cx, |this, cx| this.check_update(false, cx));
+                }
                 if let Some(choices) = choices {
                     view.update(cx, |this, cx| this.resume(choices, cx));
                 }

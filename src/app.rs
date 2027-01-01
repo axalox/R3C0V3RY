@@ -18,6 +18,7 @@ use crate::report::{self, Outcome};
 use crate::resume::{self, Resume};
 use crate::scan::{Report, Volume};
 use crate::tools_view;
+use crate::update_view::Update;
 use crate::volume::Entry;
 use crate::win::{self, Kind, Source};
 
@@ -74,6 +75,8 @@ pub struct Recovery {
     pub scroll: UniformListScrollHandle,
     /// Curseur de défilement saisi : écart entre la souris et son haut.
     pub scrolling: Option<f32>,
+    /// Mise à jour de l'application.
+    pub update: Update,
     /// Panneau de prévisualisation.
     pub panel: Panel,
 }
@@ -109,6 +112,7 @@ impl Recovery {
             scroll: UniformListScrollHandle::new(),
             scrolling: None,
             panel: Panel::default(),
+            update: Update::default(),
         }
     }
 

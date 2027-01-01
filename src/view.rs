@@ -657,7 +657,11 @@ impl Render for Recovery {
                     .pt_2()
                     .border_t_1()
                     .border_color(rgb(BORDER))
-                    .child(self.destroy_bar(cx)),
+                    .flex()
+                    .gap_2()
+                    .items_start()
+                    .child(div().flex_1().min_w(px(0.)).child(self.destroy_bar(cx)))
+                    .child(self.update_button(cx)),
             )
             .into_any_element()
     }
