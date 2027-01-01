@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = [f"R3C0V3RY-{arch}.exe" for arch in ("x64", "x86", "arm64")]
 # Linux : le binaire seul (archive) et le paquet, construits par tools/linux/paquet.sh.
 NAMES += ["R3C0V3RY-linux-x86_64", "R3C0V3RY-amd64.deb"]
+NAMES += ["R3C0V3RY-linux-aarch64", "R3C0V3RY-arm64.deb"]
 MANIFEST = "R3C0V3RY.manifeste"
 
 

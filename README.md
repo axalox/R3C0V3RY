@@ -20,7 +20,7 @@ Les fichiers prêts à l'emploi sont sur la
 
 Windows 10 n'a pas été essayé. Windows 7, 8 et 8.1 ne sont pas pris en charge.
 
-### Linux (x86_64)
+### Linux (x86_64 et ARM64)
 
 | Distribution | Essais (version 0.6.0) |
 | --- | --- |
@@ -31,7 +31,12 @@ Windows 10 n'a pas été essayé. Windows 7, 8 et 8.1 ne sont pas pris en charge
 
 Il faut la glibc 2.35 ou plus récente et un pilote Vulkan (`mesa-vulkan-drivers` sous
 Ubuntu). Les autres distributions n'ont pas été essayées ; le paquet `.deb` est prévu pour
-Ubuntu. Il n'y a pas de version Linux ARM64 ni 32 bits, et pas de version macOS.
+Ubuntu. Il n'y a pas de version Linux 32 bits, et pas de version macOS.
+
+Le tableau porte sur x86_64. La version ARM64 n'a été essayée qu'en émulation, sans matériel
+ARM64 : paquets installés sur les quatre versions d'Ubuntu, tests automatiques passés sous
+22.04, fenêtre, analyse et aperçu d'une image sur le bureau Ubuntu 26.04 (session live).
+La restauration depuis la fenêtre et la demande de mot de passe n'y ont pas été essayées.
 
 Les machines virtuelles et conteneurs ne remplacent pas un essai sur du matériel : sous
 Linux, ni disque physique ni vraie carte graphique n'ont été essayés.
@@ -48,9 +53,9 @@ Lire un disque exige les droits administrateur : au premier refus, le bouton
 « Relancer en administrateur » apparaît. Le programme relancé reprend vos choix et
 l'analyse.
 
-## Linux (Ubuntu 22.04 et suivantes, x86_64)
+## Linux (Ubuntu 22.04 et suivantes)
 
-Installer le paquet : `sudo apt install ./R3C0V3RY-amd64.deb`, ou lancer le binaire de
+Installer le paquet : `sudo apt install ./R3C0V3RY-amd64.deb` (`-arm64.deb` sur ARM64), ou lancer le binaire de
 l'archive `.tar.gz` (voir `LISEZ-MOI.txt`).
 
 Les fonctions sont les mêmes que sous Windows, avec ces différences :
@@ -73,6 +78,10 @@ versions suivantes : `sh tools/linux/paquet.sh`. Paquets de compilation : `build
 clang cmake pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libssl-dev
 libzstd-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxcb1-dev
 libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`.
+
+Depuis une machine x86_64, `ARCH=arm64 sh tools/linux/paquet.sh` compile pour ARM64 ; il faut
+le compilateur croisé (`crossbuild-essential-arm64`), les bibliothèques `:arm64` et la cible
+Rust `aarch64-unknown-linux-gnu`.
 
 ## Utiliser
 
@@ -145,7 +154,7 @@ Les versions jusqu'à la 0.4.0 ne savent pas se mettre à jour.
 Publication : compiler les exécutables Windows de `release/` et y copier les fichiers
 produits par `tools/linux/paquet.sh`, puis
 `python tools/signer_publication.py signer --cle CHEMIN.pem --version N.N.N` et joindre à la
-release GitHub les trois exécutables, le binaire Linux, le `.deb`, l'archive `.tar.gz`,
+release GitHub les trois exécutables, les binaires Linux, les `.deb`, les archives `.tar.gz`,
 `R3C0V3RY.manifeste` et `R3C0V3RY.manifeste.sig`.
 
 ## Détruire définitivement
