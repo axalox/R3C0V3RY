@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +41,8 @@ fn destroys_small_empty_readonly_files_and_alternate_streams() {
     let empty = file(&folder, "vide", b"");
     let locked = file(&folder, "protege", b"abc");
     let streamed = file(&folder, "flux", b"principal");
+    // Flux alternatif NTFS, ou attribut étendu.
+    #[cfg(windows)]
     fs::write(folder.join("flux:cache"), b"secret cache").unwrap();
     let mut permissions = fs::metadata(&locked).unwrap().permissions();
     permissions.set_readonly(true);
@@ -62,6 +65,7 @@ fn keeps_a_file_changed_since_it_was_marked() {
     assert_eq!(fs::read(&path).unwrap(), b"apres modification");
 }
 
+#[cfg(windows)]
 #[test]
 fn keeps_a_file_used_by_another_program() {
     let folder = temp_folder("wipe-busy");
@@ -83,10 +87,13 @@ fn refuses_hard_links_folders_and_system_files() {
     let folder = temp_folder("wipe-refused");
     let path = file(&folder, "a.txt", b"partage");
     fs::hard_link(&path, folder.join("b.txt")).unwrap();
-    let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    #[cfg(windows)]
+    let installed = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("notepad.exe");
+    #[cfg(target_os = "linux")]
+    let installed = PathBuf::from("/usr/bin/env");
 
     assert!(mark(&path).is_err());
     assert!(mark(&folder).is_err());
-    assert!(mark(&windows.join("notepad.exe")).is_err());
+    assert!(mark(&installed).is_err());
     assert!(mark(&std::env::current_exe().unwrap()).is_err());
 }

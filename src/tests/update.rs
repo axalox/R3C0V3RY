@@ -4,8 +4,8 @@ use super::*;
 use crate::tests::temp_folder;
 
 // Signé par une clé jetable créée pour ces essais, pas par la clé de publication.
-const KEY: &str = "4a480a9fb011828490198d9fbfdfabb427a99e221bba4a053fbc0fc8518db23bb9c285df7e786417262e154b266cade4751e39b258d9cd919d30de093d34d906";
-const SIGNATURE: &str = "c4c29cba6de434612fef99d99c10dd11aec6bea38fbee6e367d9e4c8dac83fcf7ef1472ad5c9d6777bb6f9842a0ec3abc5722c95d8a1ac49ea9421877bab62fd";
+const KEY: &str = "3ea1fedf676bd44477837d4a43b87d8b63d7e052f527daab5573e725b26e80dd2916f700dbfebb8ee33b5e1258c264887c8393cdc8e7c333f1629d3fb1702f35";
+const SIGNATURE: &str = "95d6432f0e4722251f93b84399bfc8e1e05b4511492d994a96f8a445e7301b7a8b925bbd029896a245da497104e3789f26ec6ab625eef2cc7de9a1f923bd317f";
 const DATA: &[u8] = b"nouveau programme";
 
 fn manifest() -> Vec<u8> {
@@ -15,8 +15,16 @@ fn manifest() -> Vec<u8> {
         .map(|b| format!("{b:02x}"))
         .collect();
     let mut text = format!("{HEADER}\nversion = 9.1.0\n");
-    for arch in ["x64", "x86", "arm64"] {
-        text += &format!("R3C0V3RY-{arch}.exe = {} {sum}\n", DATA.len());
+    for name in [
+        "R3C0V3RY-x64.exe",
+        "R3C0V3RY-x86.exe",
+        "R3C0V3RY-arm64.exe",
+        "R3C0V3RY-linux-x86_64",
+        "R3C0V3RY-amd64.deb",
+        "R3C0V3RY-linux-aarch64",
+        "R3C0V3RY-arm64.deb",
+    ] {
+        text += &format!("{name} = {} {sum}\n", DATA.len());
     }
     text.into_bytes()
 }
@@ -92,7 +100,12 @@ fn replaces_a_running_program() {
     let mut old = start();
     wait();
     install(&exe, &next).unwrap();
-    let mut new = start();
+    // Comme le fait la mise à jour : la nouvelle version laisse `.old` en place.
+    let mut new = std::process::Command::new(&exe)
+        .env("R3C0V3RY_NO_MAJ", "1")
+        .env(TRIAL_FLAG, "1")
+        .spawn()
+        .unwrap();
     wait();
     let alive = new.try_wait().unwrap().is_none();
     let kept = beside(&exe, ".old").is_file();
@@ -117,13 +130,13 @@ fn accepts_what_the_signing_tool_produces() {
         .unwrap()
         .expect("plus récente");
     println!("ESSAI version={} octets={}", release.version, release.size);
-    verify(&release, &read(ASSET)).unwrap();
+    verify(&release, &read(asset())).unwrap();
 }
 
 #[test]
 #[ignore = "interroge GitHub"]
 fn reaches_github() {
-    let url = format!("{RELEASES}/download/v0.4.0/{ASSET}");
+    let url = format!("{RELEASES}/download/v0.4.0/{}", asset());
     let data = http::get(&url, EXE_LIMIT).unwrap();
     println!("RESEAU {} {:?}", data.len(), check());
     assert!(data.starts_with(b"MZ"));

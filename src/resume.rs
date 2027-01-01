@@ -3,7 +3,7 @@
 use crate::columns::Widths;
 use crate::filters::Filters;
 use crate::list::{Sort, SortKey};
-use crate::win::{Kind, Source};
+use crate::system::{Kind, Source};
 
 /// Option de ligne de commande qui précède les choix.
 pub const FLAG: &str = "--resume";

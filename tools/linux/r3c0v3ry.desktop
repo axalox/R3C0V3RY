@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=R3C0V3RY
+Comment=Récupérer des fichiers supprimés
+Exec=r3c0v3ry
+Icon=r3c0v3ry
+Terminal=false
+Categories=System;Utility;Filesystem;
+Keywords=récupération;restaurer;disque;partition;
+StartupWMClass=r3c0v3ry

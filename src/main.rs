@@ -1,6 +1,9 @@
 //! R3C0V3RY : récupération de fichiers supprimés (NTFS, FAT, exFAT, ext et autres).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+#[path = "linux/access.rs"]
+mod access;
 mod app;
 mod blend;
 mod blender;
@@ -9,6 +12,9 @@ mod columns;
 mod confirm;
 mod craft;
 mod craft_text;
+#[cfg_attr(windows, path = "windows/crypto.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/crypto.rs")]
+mod crypto;
 mod destroy;
 mod detect;
 mod ebook;
@@ -21,6 +27,8 @@ mod filters;
 mod format;
 mod formats;
 mod html;
+#[cfg_attr(windows, path = "windows/http.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/http.rs")]
 mod http;
 mod identity;
 mod journal;
@@ -41,6 +49,8 @@ mod packed;
 mod partitions;
 mod pdf;
 mod plan;
+#[cfg_attr(windows, path = "windows/player.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/player.rs")]
 mod player;
 mod preview;
 mod preview_view;
@@ -54,12 +64,17 @@ mod scribus;
 mod scrollbar;
 mod signatures;
 mod svg;
+mod system;
 mod tools_view;
+#[cfg(target_os = "linux")]
+#[path = "linux/topology.rs"]
+mod topology;
 mod update;
 mod update_view;
 mod view;
 mod volume;
-mod win;
+#[cfg(windows)]
+#[path = "windows/winrt.rs"]
 mod winrt;
 mod wipe;
 mod xcf;
@@ -78,6 +93,16 @@ fn received_plan() -> Option<plan::Plan> {
 }
 
 fn main() {
+    // Assistant lancé par `pkexec` : il ouvre les disques et rien d'autre.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(access::FLAG) {
+        return access::serve();
+    }
+    // Mise à jour d'un paquet installé, en administrateur.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(update::INSTALL_FLAG) {
+        std::process::exit(i32::from(!update::serve_install()));
+    }
     let plan = if std::env::args().nth(1).as_deref() == Some("--destroy") {
         // Sans plan valide, ne rien faire.
         let Some(plan) = received_plan() else { return };
@@ -98,6 +123,8 @@ fn main() {
                 title: Some("R3C0V3RY".into()),
                 ..Default::default()
             }),
+            // Relie la fenêtre à son entrée dans le menu (Linux).
+            app_id: Some("r3c0v3ry".into()),
             ..Default::default()
         };
         match plan {

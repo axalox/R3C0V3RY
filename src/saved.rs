@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::Identity;
 use crate::partitions::{Redirect, Span};
+use crate::system::{Kind, Source};
 use crate::volume::{Content, Entry, Extent, Health, invalid};
-use crate::win::{Kind, Source};
 
 const VERSION: u32 = 1;
 /// Une allocation refusée tuerait l'application.

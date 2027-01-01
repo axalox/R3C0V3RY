@@ -45,8 +45,22 @@ impl Recovery {
             prompt: Some("Marquer pour destruction".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = prompt.await else {
-                return;
+            let chosen = match prompt.await {
+                Ok(Ok(paths)) => Ok(paths),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let paths = match chosen {
+                Ok(Some(paths)) => paths,
+                Ok(None) => return,
+                Err(e) => {
+                    // Échec seulement si la fenêtre est fermée.
+                    let _ = this.update(cx, |this, cx| {
+                        this.status = format!("Choix des fichiers impossible : {e}");
+                        cx.notify();
+                    });
+                    return;
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 let mut refused = Vec::new();
@@ -154,10 +168,15 @@ impl Recovery {
                     .overflow_y_scroll()
                     .children(files),
             )
-            .child(div().text_color(rgb(MUTED)).child(
+            .child(div().text_color(rgb(MUTED)).child(if cfg!(windows) {
                 "Sur SSD ou clé USB, l'effacement physique n'est pas garanti. Des copies \
-                 peuvent subsister (OneDrive, points de restauration, sauvegardes). Les noms des fichiers peuvent rester lisibles.",
-            ))
+                     peuvent subsister (OneDrive, points de restauration, sauvegardes). Les noms \
+                     des fichiers peuvent rester lisibles."
+            } else {
+                "Sur SSD ou clé USB, l'effacement physique n'est pas garanti. Des copies \
+                     peuvent subsister (synchronisation, instantanés, sauvegardes). Les noms des \
+                     fichiers peuvent rester lisibles."
+            }))
             .child(
                 div()
                     .text_color(rgb(MUTED))

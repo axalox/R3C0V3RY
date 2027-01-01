@@ -1,6 +1,6 @@
 [package]
 name = "r3c0v3ry"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 
 [dependencies]
@@ -40,6 +40,18 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Variant",
     "Win32_System_WinRT",
 ] }
+
+# Sous Linux : fenêtre X11 seulement (XWayland sous une session Wayland : GNOME
+# n'y dessine pas de barre de titre, et GPUI non plus), HTTPS et signatures sans OpenSSL, PDF en
+# Rust pur, son et vidéo par GStreamer (présent sur tout bureau Ubuntu).
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["x11"] }
+libc = "0.2"
+ureq = "3"
+ring = "0.17"
+hayro = "0.10"
+gstreamer = "0.25"
+gstreamer-app = "0.25"
 
 [build-dependencies]
 embed-resource = "3.0.12"

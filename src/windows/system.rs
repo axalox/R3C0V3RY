@@ -2,14 +2,15 @@
 
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
-use std::io::{self, Seek};
+use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use crate::identity::{self, Identity};
-use crate::lost;
-use crate::partitions::{self, Redirect, Span, Window};
-use crate::volume::Tick;
+use super::{Kind, Source, size_text};
+use crate::partitions::{self, Span, Window};
+
+/// Volume ou disque ouvert en lecture.
+pub type Device = File;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -72,49 +73,6 @@ fn file_system(letter: char) -> Option<String> {
     (ok != 0).then(|| from_wide(&fs))
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Kind {
-    #[default]
-    Volume,
-    /// Disque entier : on y cherche les partitions effacées.
-    Disk,
-    /// Partition retrouvée, avec l'éventuelle copie de son premier secteur.
-    Lost {
-        copy: Option<Redirect>,
-        covered: bool,
-    },
-}
-
-/// Ce qu'on peut analyser : un lecteur, ou une partition que Windows ne monte pas.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Source {
-    pub letter: Option<char>,
-    /// Partition sans lettre : sa place sur le disque physique.
-    pub span: Option<Span>,
-    pub label: String,
-    pub kind: Kind,
-    /// Volume attendu : un autre, sous la même lettre, est refusé.
-    pub expect: Option<Identity>,
-}
-
-impl Source {
-    pub fn name(&self) -> String {
-        match (self.letter, self.span) {
-            (Some(letter), _) => format!("{letter}:"),
-            (None, Some(span)) => format!("disque {}", span.disk),
-            (None, None) => self.label.clone(),
-        }
-    }
-}
-
-fn size_text(bytes: u64) -> String {
-    if bytes < 1 << 30 {
-        format!("{:.0} Mo", bytes as f64 / f64::from(1 << 20))
-    } else {
-        format!("{:.1} Go", bytes as f64 / f64::from(1 << 30))
-    }
-}
-
 /// Lecteurs analysables, puis partitions sans lettre.
 pub fn sources() -> Vec<Source> {
     // SAFETY: aucun argument.
@@ -173,66 +131,7 @@ pub fn sources() -> Vec<Source> {
     sources
 }
 
-/// Partitions effacées du disque `source` ; `everywhere` fouille aussi
-/// l'intérieur des partitions actuelles.
-pub fn find_lost(
-    source: &Source,
-    everywhere: bool,
-    progress: &mut Tick,
-) -> io::Result<(Vec<Source>, Vec<String>)> {
-    let span = source
-        .span
-        .ok_or_else(|| io::Error::other("disque inconnu"))?;
-    let current: Vec<(u64, u64)> = partitions::all()
-        .into_iter()
-        .filter(|(_, p)| p.disk == span.disk)
-        .map(|(_, p)| (p.offset, p.length))
-        .collect();
-    let window = open_source(source)?;
-    let search = lost::find(window, span.length, &current, everywhere, progress)?;
-    let found = search.found.into_iter().map(|f| Source {
-        letter: None,
-        span: Some(Span {
-            disk: span.disk,
-            offset: f.start,
-            length: f.length,
-        }),
-        label: format!(
-            "{} {} · disque {} à {}{}",
-            f.system,
-            size_text(f.length),
-            span.disk,
-            size_text(f.start),
-            if f.covered {
-                " (recouverte en partie)"
-            } else {
-                ""
-            },
-        ),
-        kind: Kind::Lost {
-            copy: f.copy,
-            covered: f.covered,
-        },
-        expect: None,
-    });
-    Ok((found.collect(), search.warnings))
-}
-
-/// Ouvre une source en lecture seule (droits administrateur requis).
-pub fn open_source(source: &Source) -> io::Result<Window<File>> {
-    let mut window = window_of(source)?;
-    if let Some(expected) = &source.expect
-        && identity::read(&mut window)? != *expected
-    {
-        return Err(io::Error::other(
-            "le disque ne correspond plus à celui qui a été analysé",
-        ));
-    }
-    window.rewind()?;
-    Ok(window)
-}
-
-fn window_of(source: &Source) -> io::Result<Window<File>> {
+pub fn window_of(source: &Source) -> io::Result<Window<File>> {
     match (source.letter, source.span) {
         (Some(letter), _) => {
             let file = File::open(format!("\\\\.\\{letter}:"))?;
@@ -292,7 +191,7 @@ pub fn check_destination(source: &Source, folder: &Path) -> io::Result<()> {
 }
 
 /// Relance le programme via l'invite UAC.
-pub fn relaunch_as_admin(arguments: &str) -> io::Result<()> {
+fn relaunch_as_admin(arguments: &str) -> io::Result<()> {
     let exe = wide(std::env::current_exe()?);
     let verb = wide("runas");
     let arguments = wide(arguments);
@@ -313,6 +212,15 @@ pub fn relaunch_as_admin(arguments: &str) -> io::Result<()> {
     } else {
         Err(io::Error::other("élévation refusée"))
     }
+}
+
+/// `true` : la fenêtre doit se fermer, sa remplaçante prend la suite.
+pub fn grant_access(arguments: &str) -> io::Result<bool> {
+    relaunch_as_admin(arguments).map(|()| true)
+}
+
+pub fn disk_name(disk: u32) -> String {
+    format!("disque {disk}")
 }
 
 #[cfg(test)]

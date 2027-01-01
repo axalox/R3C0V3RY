@@ -1,16 +1,10 @@
 //! Mises à jour : un manifeste signé dit quel exécutable accepter. Rien n'est
 //! écrit sur un disque avant que l'exécutable reçu ait été vérifié.
 
-use std::ffi::c_void;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Security::Cryptography::{
-    BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALG_HANDLE, BCRYPT_ECDSA_PUBLIC_P256_MAGIC,
-    BCRYPT_FLAGS, BCRYPT_KEY_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptDestroyKey, BCryptHash,
-    BCryptImportKeyPair, BCryptVerifySignature,
-};
-
+use crate::crypto::{sha256, signed};
 use crate::http;
 
 /// La clé publique de publication, `X` puis `Y`. La changer coupe les mises à
@@ -20,18 +14,23 @@ const PUBLIC_KEY: &str = concat!(
     "24dc9a15acf5c3b510a05592934fda0f3d98828f51c428fce30b2480fd9e30ca",
 );
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+/// Cherché par l'outil de signature dans chaque programme publié ; gardé entier
+/// dans le binaire même quand l'optimiseur découpe les autres chaînes.
+#[used]
+static VERSION_MARK: &str = concat!("R3C0V3RY/", env!("CARGO_PKG_VERSION"));
 const RELEASES: &str = "https://github.com/axalox/R3C0V3RY/releases";
 const MANIFEST: &str = "R3C0V3RY.manifeste";
 const HEADER: &str = "R3C0V3RY-manifeste 1";
 const MANIFEST_LIMIT: u64 = 4096;
 const EXE_LIMIT: u64 = 128 << 20;
-const ASSET: &str = if cfg!(target_arch = "x86") {
-    "R3C0V3RY-x86.exe"
-} else if cfg!(target_arch = "aarch64") {
-    "R3C0V3RY-arm64.exe"
-} else {
-    "R3C0V3RY-x64.exe"
-};
+/// Posée par la version qui lance la nouvelle à l'essai : celle-ci ne doit pas
+/// encore effacer l'ancienne.
+pub const TRIAL_FLAG: &str = "R3C0V3RY_ESSAI";
+
+#[cfg_attr(windows, path = "windows/update.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/update.rs")]
+mod os;
+pub use os::*;
 
 /// Ce que le manifeste signé annonce pour ce processeur.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,43 +64,6 @@ fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(bytes)
 }
 
-fn sha256(data: &[u8]) -> io::Result<[u8; 32]> {
-    let mut digest = [0; 32];
-    // SAFETY: tampons passés avec leur taille.
-    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut digest) }
-        .ok()
-        .map_err(io::Error::other)?;
-    Ok(digest)
-}
-
-/// ECDSA P-256 sur le SHA-256 de `data`, par la bibliothèque de Windows.
-fn signed(key: &[u8; 64], data: &[u8], signature: &[u8; 64]) -> io::Result<bool> {
-    let digest = sha256(data)?;
-    let mut blob = BCRYPT_ECDSA_PUBLIC_P256_MAGIC.to_le_bytes().to_vec();
-    blob.extend_from_slice(&32u32.to_le_bytes());
-    blob.extend_from_slice(key);
-    let mut handle = BCRYPT_KEY_HANDLE::default();
-    // SAFETY: `blob` a la forme BCRYPT_ECCKEY_BLOB ; la clé n'est détruite
-    // qu'après un import réussi, et une seule fois.
-    unsafe {
-        BCryptImportKeyPair(
-            BCRYPT_ECDSA_P256_ALG_HANDLE,
-            None,
-            BCRYPT_ECCPUBLIC_BLOB,
-            &mut handle,
-            &blob,
-            0,
-        )
-        .ok()
-        .map_err(io::Error::other)?;
-        let no_padding: Option<*const c_void> = None;
-        let valid =
-            BCryptVerifySignature(handle, no_padding, &digest, signature, BCRYPT_FLAGS(0)).is_ok();
-        let _ = BCryptDestroyKey(handle);
-        Ok(valid)
-    }
-}
-
 /// La signature d'abord, sur les octets bruts ; la lecture ensuite. `None` :
 /// rien de plus récent que `current`.
 pub fn check_manifest(
@@ -119,13 +81,23 @@ pub fn check_manifest(
     if !signed(&key, manifest, &signature)? {
         return Err(bad("la signature de la mise à jour n'est pas valide"));
     }
-    let release = parse(manifest).ok_or_else(|| bad("manifeste illisible"))?;
+    let (version, file) = parse(manifest, asset()).ok_or_else(|| bad("manifeste illisible"))?;
     // Une ancienne version, signée elle aussi, ne doit pas revenir.
-    let newer = numbers(&release.version) > numbers(current);
-    Ok(newer.then_some(release))
+    if numbers(&version) <= numbers(current) {
+        return Ok(None);
+    }
+    let (size, sha256) = file.ok_or_else(|| bad("pas de fichier pour ce système"))?;
+    Ok(Some(Release {
+        version,
+        size,
+        sha256,
+    }))
 }
 
-fn parse(manifest: &[u8]) -> Option<Release> {
+/// La version annoncée, et la taille et l'empreinte de `wanted` s'il y figure.
+type Announced = (String, Option<(u64, [u8; 32])>);
+
+fn parse(manifest: &[u8], wanted: &str) -> Option<Announced> {
     let mut lines = std::str::from_utf8(manifest).ok()?.lines();
     if lines.next()? != HEADER {
         return None;
@@ -135,17 +107,12 @@ fn parse(manifest: &[u8]) -> Option<Release> {
         if name == "version" {
             numbers(value)?;
             version = Some(value.to_string());
-        } else if name == ASSET {
+        } else if name == wanted {
             let (size, sum) = value.split_once(' ')?;
             file = Some((size.parse().ok()?, hex::<32>(sum)?));
         }
     }
-    let (size, sha256) = file.filter(|f| f.0 <= EXE_LIMIT)?;
-    Some(Release {
-        version: version?,
-        size,
-        sha256,
-    })
+    Some((version?, file.filter(|f| f.0 <= EXE_LIMIT)))
 }
 
 /// Interroge la dernière release publiée. N'écrit rien.
@@ -162,7 +129,7 @@ pub fn check() -> io::Result<Option<Release>> {
 
 /// L'exécutable annoncé, gardé en mémoire tant qu'il n'est pas vérifié.
 pub fn download(release: &Release) -> io::Result<Vec<u8>> {
-    let url = format!("{RELEASES}/download/v{}/{ASSET}", release.version);
+    let url = format!("{RELEASES}/download/v{}/{}", release.version, asset());
     let data = http::get(&url, release.size)?;
     verify(release, &data)?;
     Ok(data)
@@ -189,6 +156,8 @@ fn beside(exe: &Path, suffix: &str) -> PathBuf {
 pub fn install(exe: &Path, data: &[u8]) -> io::Result<()> {
     let (new, old) = (beside(exe, ".new"), beside(exe, ".old"));
     let result = std::fs::write(&new, data).and_then(|()| {
+        // Droit d'exécution compris, sous Linux.
+        std::fs::set_permissions(&new, std::fs::metadata(exe)?.permissions())?;
         let _ = std::fs::remove_file(&old);
         std::fs::rename(exe, &old)?;
         std::fs::rename(&new, exe).inspect_err(|_| {
@@ -199,6 +168,18 @@ pub fn install(exe: &Path, data: &[u8]) -> io::Result<()> {
         let _ = std::fs::remove_file(&new);
     }
     result
+}
+
+/// Télécharge, vérifie et met en place `release`. Rend le programme à relancer.
+pub fn apply(release: &Release) -> io::Result<PathBuf> {
+    // Lu avant le remplacement : ensuite, ce nom désignerait l'ancienne version.
+    let exe = std::env::current_exe()?;
+    if packaged(&exe) {
+        install_package(&exe)?;
+    } else {
+        install(&exe, &download(release)?)?;
+    }
+    Ok(exe)
 }
 
 /// Remet l'ancienne version, si la nouvelle ne démarre pas.
@@ -218,6 +199,10 @@ pub fn roll_back(exe: &Path) -> io::Result<()> {
 
 /// Efface la version précédente, restée après une mise à jour.
 pub fn clean_up() {
+    // À l'essai, l'ancienne version doit rester : Linux la laisserait effacer.
+    if std::env::var_os(TRIAL_FLAG).is_some() {
+        return;
+    }
     if let Ok(exe) = std::env::current_exe() {
         // Absente la plupart du temps.
         let _ = std::fs::remove_file(beside(&exe, ".old"));

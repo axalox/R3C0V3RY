@@ -1,7 +1,9 @@
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use crate::detect::{Other, detect};
-use crate::partitions::{Span, Window, parse_layout};
+use crate::partitions::Window;
+#[cfg(windows)]
+use crate::partitions::{Span, parse_layout};
 use crate::scan::Volume;
 use crate::volume::Disk;
 
@@ -55,6 +57,7 @@ fn reads_only_inside_the_partition() {
     assert_eq!(window.seek(SeekFrom::End(0)).unwrap(), 5);
 }
 
+#[cfg(windows)]
 #[test]
 fn lists_partitions_from_the_drive_layout() {
     let mut data = vec![0u8; 48 + 2 * 144];

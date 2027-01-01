@@ -15,6 +15,32 @@ Lire un disque exige les droits administrateur : au premier refus, le bouton
 « Relancer en administrateur » apparaît. Le programme relancé reprend vos choix et
 l'analyse.
 
+## Linux (Ubuntu 22.04 et suivantes, x86_64)
+
+Installer le paquet : `sudo apt install ./R3C0V3RY-amd64.deb`, ou lancer le binaire de
+l'archive `.tar.gz` (voir `LISEZ-MOI.txt`).
+
+Les fonctions sont les mêmes que sous Windows, avec ces différences :
+
+- les disques portent leur nom Linux (`sda2`, `nvme0n1p3`, volumes LVM et LUKS déverrouillés) ;
+- lire un disque demande le mot de passe, au bouton « Lire en administrateur ». La fenêtre
+  reste ouverte et ne tourne jamais en administrateur : un assistant lancé par `pkexec` ouvre
+  les disques en lecture seule ;
+- la restauration est refusée vers tout dossier qui repose sur les secteurs analysés, ou dont
+  on ne sait pas sur quoi il repose (partage réseau, `tmpfs`, système superposé) ;
+- les PDF sont rendus par [hayro](https://github.com/LaurenzV/hayro), le son et la vidéo par
+  GStreamer (`gstreamer1.0-libav` ajoute les codecs courants) ;
+- la destruction annonce « d'anciens blocs ont pu subsister » sur btrfs, ZFS, XFS et les
+  autres systèmes qui n'écrasent pas sur place ;
+- installée par le paquet, l'application se met à jour par `apt` ; depuis l'archive, elle
+  remplace son propre binaire.
+
+Compiler et construire les paquets, sur Ubuntu 22.04 pour que le binaire marche aussi sur les
+versions suivantes : `sh tools/linux/paquet.sh`. Paquets de compilation : `build-essential
+clang cmake pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libssl-dev
+libzstd-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxcb1-dev
+libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`.
+
 ## Utiliser
 
 1. Choisir un lecteur, puis **Analyser**. Activer au besoin **Analyse approfondie**
@@ -66,8 +92,8 @@ skp, usd, les livres protégés
 par DRM ni les MOBI compressés en HUFF/CDIC. L'image enregistrée par un logiciel
 peut être petite ou en retard sur le dernier état du document. Les modes de fusion rares et les effets de calque de GIMP sont approximés (le panneau
 l'indique) ; un xcf compressé (xcf.gz, xcf.bz2) n'est pas lu. Dans un RTF, les pages de codes par police et les
-alphabets asiatiques ne sont pas décodés. PDF, vidéos et sons sont
-décodés par Windows : un codec absent donne un message. La lecture se fait en mémoire,
+alphabets asiatiques ne sont pas décodés. Sous Windows, PDF, vidéos et sons sont
+décodés par le système : un codec absent donne un message. La lecture se fait en mémoire,
 le contenu n'est écrit sur aucun disque.
 
 Dès qu'un fichier est perdu, évitez d'écrire sur son disque : n'y installez rien
@@ -83,9 +109,11 @@ redémarre ensuite, et revient à l'ancienne version si la nouvelle ne démarre 
 
 Les versions jusqu'à la 0.4.0 ne savent pas se mettre à jour.
 
-Publication : compiler les exécutables de `release/`, puis
+Publication : compiler les exécutables Windows de `release/` et y copier les fichiers
+produits par `tools/linux/paquet.sh`, puis
 `python tools/signer_publication.py signer --cle CHEMIN.pem --version N.N.N` et joindre à la
-release GitHub les trois exécutables, `R3C0V3RY.manifeste` et `R3C0V3RY.manifeste.sig`.
+release GitHub les trois exécutables, le binaire Linux, le `.deb`, l'archive `.tar.gz`,
+`R3C0V3RY.manifeste` et `R3C0V3RY.manifeste.sig`.
 
 ## Détruire définitivement
 

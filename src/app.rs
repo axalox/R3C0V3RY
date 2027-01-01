@@ -17,10 +17,10 @@ use crate::preview_view::Panel;
 use crate::report::{self, Outcome};
 use crate::resume::{self, Resume};
 use crate::scan::{Report, Volume};
+use crate::system::{self, Kind, Source};
 use crate::tools_view;
 use crate::update_view::Update;
 use crate::volume::Entry;
-use crate::win::{self, Kind, Source};
 
 #[derive(Default)]
 pub struct Progress {
@@ -84,7 +84,7 @@ pub struct Recovery {
 impl Recovery {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            sources: win::sources(),
+            sources: system::sources(),
             deep: false,
             source: None,
             scanned: None,
@@ -231,7 +231,7 @@ impl Recovery {
         let deep = self.deep;
         let scanned = source.clone();
         let work = cx.background_executor().spawn(async move {
-            let mut volume = Volume::open(win::open_source(&scanned)?)?;
+            let mut volume = Volume::open(system::open_source(&scanned)?)?;
             // Sur une partition effacée, les fichiers ne sont pas marqués supprimés.
             if let Kind::Lost { covered, .. } = scanned.kind {
                 volume.include_present(covered);
@@ -274,7 +274,7 @@ impl Recovery {
         let everywhere = self.deep;
         let searched = source.clone();
         let work = cx.background_executor().spawn(async move {
-            win::find_lost(&searched, everywhere, &mut |done, total| {
+            system::find_lost(&searched, everywhere, &mut |done, total| {
                 progress.done.store(done, Ordering::Relaxed);
                 progress.total.store(total, Ordering::Relaxed);
                 !progress.cancel.load(Ordering::Relaxed)
@@ -366,7 +366,8 @@ impl Recovery {
 
     pub fn elevate(&mut self, cx: &mut Context<Self>) {
         // La relance perdrait les marques : l'utilisateur les croirait détruits.
-        if !self.plan.is_empty() {
+        // Sous Linux, la fenêtre reste ouverte.
+        if cfg!(windows) && !self.plan.is_empty() {
             self.status = "Retirez d'abord les marques de destruction, relancez en \
                            administrateur, puis marquez à nouveau."
                 .into();
@@ -377,12 +378,17 @@ impl Recovery {
         let arguments = format!("{} {}", resume::FLAG, self.choices().encode());
         let work = cx
             .background_executor()
-            .spawn(async move { win::relaunch_as_admin(&arguments) });
+            .spawn(async move { system::grant_access(&arguments) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => cx.quit(),
+                    Ok(true) => cx.quit(),
+                    // Accès accordé sans relance : reprendre où l'on en était.
+                    Ok(false) => {
+                        this.needs_admin = false;
+                        this.resume(this.choices(), cx);
+                    }
                     Err(e) => this.status = format!("Relance impossible : {e}"),
                 }
                 cx.notify();
@@ -458,12 +464,12 @@ fn restore_all(
     selected: &[usize],
     folder: PathBuf,
 ) -> io::Result<String> {
-    win::check_destination(source, &folder)?;
-    let mut volume = Volume::open(win::open_source(source)?)?;
+    system::check_destination(source, &folder)?;
+    let mut volume = Volume::open(system::open_source(source)?)?;
     if let Kind::Lost { covered, .. } = source.kind {
         volume.include_present(covered);
     }
-    let is_safe = |f: &std::path::Path| win::check_destination(source, f);
+    let is_safe = |f: &std::path::Path| system::check_destination(source, f);
     let mut outcomes = Vec::new();
     for entry in selected.iter().filter_map(|&i| entries.get(i)) {
         let result = volume

@@ -1,6 +1,5 @@
 //! Lecture et décodage d'un aperçu, hors du fil d'interface.
 
-use std::fs::File;
 use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -15,22 +14,22 @@ use crate::partitions::Window;
 use crate::preview::{self, IMAGE_LIMIT, Kind, PDF_LIMIT, Picture, SOUND_LIMIT, TEXT_LIMIT};
 use crate::preview_view::Shown;
 use crate::scan::Volume;
+use crate::system::{self, Device, Source};
 use crate::volume::Entry;
-use crate::win::{self, Source};
 use crate::{ebook, list, media, mobi, office, packed, pdf, player, rtf, scribus, svg, xcf};
 
 const TOO_LARGE: &str = "Fichier trop volumineux pour un aperçu.";
 
 /// Un RTF avec images incorporées est volumineux.
 const RTF_LIMIT: u64 = 16 * 1024 * 1024;
-type Reader = EntryReader<Window<File>>;
+type Reader = EntryReader<Window<Device>>;
 
 fn unreadable(error: io::Error) -> String {
     format!("Lecture impossible : {error}")
 }
 
 fn open(source: &Source, entry: &Entry) -> Result<Reader, String> {
-    win::open_source(source)
+    system::open_source(source)
         .and_then(Volume::open)
         .and_then(|volume| volume.into_reader(entry))
         .map_err(unreadable)

@@ -3,7 +3,7 @@ use crate::filters::Filters;
 use crate::list::{Sort, SortKey};
 use crate::partitions::Span;
 use crate::resume::{Resume, key};
-use crate::win::Source;
+use crate::system::Source;
 
 fn choices() -> Resume {
     Resume {

@@ -14,8 +14,8 @@ use crate::columns::{Column, Resize};
 use crate::format;
 use crate::list::{self, SortKey};
 use crate::scrollbar;
+use crate::system::{Kind, Source};
 use crate::volume::Health;
-use crate::win::{Kind, Source};
 
 pub const BACKGROUND: u32 = 0x0f1115;
 pub const PANEL: u32 = 0x1a1d24;
@@ -555,8 +555,16 @@ impl Recovery {
             .child(div().flex_1().min_w(px(0.)).child(status))
             .when(self.needs_admin, |d| {
                 d.child(
-                    button("admin", "Relancer en administrateur", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.elevate(cx))),
+                    button(
+                        "admin",
+                        if cfg!(windows) {
+                            "Relancer en administrateur"
+                        } else {
+                            "Lire en administrateur"
+                        },
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.elevate(cx))),
                 )
             })
             .child(
@@ -609,7 +617,11 @@ impl Render for Recovery {
             )
             .children(self.sources_row("Lecteurs", |s| s.letter.is_some(), cx))
             .children(self.sources_row(
-                "Partitions sans lettre",
+                if cfg!(windows) {
+                    "Partitions sans lettre"
+                } else {
+                    "Partitions et volumes"
+                },
                 |s| s.letter.is_none() && s.kind == Kind::Volume,
                 cx,
             ))

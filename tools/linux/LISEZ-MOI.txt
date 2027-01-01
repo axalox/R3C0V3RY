@@ -1,0 +1,12 @@
+R3C0V3RY pour Linux (Ubuntu 22.04 et suivantes, x86_64)
+
+Lancer : ./r3c0v3ry
+Le paquet .deb est préférable : il installe les bibliothèques nécessaires et
+ajoute R3C0V3RY au menu des applications.
+
+Bibliothèques nécessaires avec cette archive, présentes sur un Ubuntu de bureau :
+GStreamer 1.0 (avec les greffons « base » et « good »), Vulkan, xkbcommon-x11,
+pkexec.
+
+La lecture d'un disque demande le mot de passe administrateur. L'application
+elle-même ne tourne jamais en administrateur.

@@ -11,8 +11,8 @@ use crate::app::Recovery;
 use crate::format;
 use crate::resume;
 use crate::saved::{self, Saved};
+use crate::system::{self, Kind};
 use crate::view::{MUTED, button};
-use crate::win::{self, Kind};
 
 /// FILETIME actuel.
 pub fn now() -> u64 {
@@ -82,7 +82,8 @@ impl Recovery {
             .cloned()
             .collect();
         let entries = self.entries.clone();
-        let home = std::env::var_os("USERPROFILE").map_or_else(PathBuf::new, PathBuf::from);
+        let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = std::env::var_os(variable).map_or_else(PathBuf::new, PathBuf::from);
         let prompt = cx.prompt_for_new_path(&home, Some("analyse.r3c"));
         cx.spawn(async move |this, cx| {
             let outcome = match prompt.await {
@@ -91,7 +92,7 @@ impl Recovery {
                         // Écrire sur un disque à récupérer détruirait ses fichiers.
                         let folder = path.parent().unwrap_or(&path);
                         for source in scanned.iter().chain(&lost) {
-                            win::check_destination(source, folder)?;
+                            system::check_destination(source, folder)?;
                         }
                         saved::write(&path, now(), scanned.as_ref(), &lost, &entries)?;
                         Ok::<_, io::Error>(path)
@@ -105,7 +106,9 @@ impl Recovery {
                         Err(e) => format!("Enregistrement impossible : {e}"),
                     }
                 }
-                _ => "Enregistrement annulé.".to_string(),
+                Ok(Ok(None)) => "Enregistrement annulé.".to_string(),
+                Ok(Err(e)) => format!("Choix du fichier impossible : {e}"),
+                Err(e) => format!("Choix du fichier impossible : {e}"),
             };
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
@@ -128,11 +131,19 @@ impl Recovery {
             prompt: Some("Ouvrir".into()),
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = prompt.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |this, cx| this.load_scan(path, cx));
-            }
+            let chosen = match prompt.await {
+                Ok(Ok(paths)) => Ok(paths.and_then(|p| p.into_iter().next())),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| match chosen {
+                Ok(Some(path)) => this.load_scan(path, cx),
+                Ok(None) => {}
+                Err(e) => {
+                    this.status = format!("Choix du fichier impossible : {e}");
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -148,7 +159,7 @@ impl Recovery {
             let saved = saved::read(&file)?;
             // Le disque est-il accessible, et est-ce le même ?
             let check = match &saved.scanned {
-                Some(source) => win::open_source(source).map(drop),
+                Some(source) => system::open_source(source).map(drop),
                 None => Ok(()),
             };
             Ok::<_, io::Error>((saved, check))

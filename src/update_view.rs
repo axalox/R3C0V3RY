@@ -2,7 +2,6 @@
 //! clic : écrire sur le disque de l'application peut détruire des fichiers à
 //! récupérer.
 
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -46,15 +45,19 @@ impl Recovery {
         match std::mem::take(&mut self.update) {
             Update::Idle => self.check_update(true, cx),
             Update::Available(release) => {
-                let place = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| Some(p.components().next()?.as_os_str().to_owned()))
-                    .unwrap_or_default();
+                let exe = std::env::current_exe().unwrap_or_default();
+                // Lettre du lecteur sous Windows, dossier ailleurs.
+                let place = if cfg!(windows) {
+                    let drive = exe.components().next().map(|c| c.as_os_str().to_owned());
+                    format!("le disque {}", drive.unwrap_or_default().to_string_lossy())
+                } else {
+                    let folder = exe.parent().unwrap_or(&exe);
+                    format!("le disque qui contient {}", folder.display())
+                };
                 self.status = format!(
-                    "La mise à jour écrit sur le disque {} où se trouve l'application : n'y \
+                    "La mise à jour écrit sur {place} où se trouve l'application : n'y \
                      touchez pas si vous voulez y récupérer des fichiers. La liste affichée \
                      sera perdue (enregistrez-la d'abord).",
-                    place.to_string_lossy()
                 );
                 self.update = Update::Confirm(release);
             }
@@ -116,16 +119,13 @@ impl Recovery {
         self.update = Update::Installing;
         self.status = format!("Téléchargement de la version {}…", release.version);
         let wanted = release.clone();
-        let work = cx.background_executor().spawn(async move {
-            let exe = std::env::current_exe()?;
-            let data = update::download(&wanted)?;
-            update::install(&exe, &data)?;
-            Ok::<PathBuf, std::io::Error>(exe)
-        });
+        let work = cx
+            .background_executor()
+            .spawn(async move { update::apply(&wanted) });
         let timer = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let outcome = match work.await {
-                Ok(exe) => match Command::new(&exe).spawn() {
+                Ok(exe) => match Command::new(&exe).env(update::TRIAL_FLAG, "1").spawn() {
                     Ok(mut child) => {
                         timer.timer(TRIAL).await;
                         match child.try_wait() {
@@ -161,6 +161,10 @@ impl Recovery {
 fn undo(exe: &std::path::Path) -> String {
     match update::roll_back(exe) {
         Ok(()) => "La nouvelle version ne démarre pas : l'ancienne a été remise.".into(),
+        // Installée par paquet : rien n'a été gardé à côté.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            "La nouvelle version ne démarre pas : réinstallez la précédente.".into()
+        }
         Err(e) => format!("La nouvelle version ne démarre pas, et l'ancienne reste en .old : {e}"),
     }
 }

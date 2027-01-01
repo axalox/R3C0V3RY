@@ -11,6 +11,10 @@ mod formats_preview;
 mod gimp;
 mod images;
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_devices;
+#[cfg(target_os = "linux")]
+mod linux_media;
 mod list;
 mod lost;
 mod models;

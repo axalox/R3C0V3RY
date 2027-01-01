@@ -5,7 +5,9 @@ use std::io::{Cursor, Write};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use crate::media::{self, rgba};
+use crate::media;
+#[cfg(windows)]
+use crate::media::rgba;
 use crate::office;
 use crate::pdf;
 use crate::preview::duration;
@@ -184,6 +186,7 @@ fn reports_damaged_media() {
     assert!(media::probe(Box::new(garbage), 4096, "video/mp4", true).is_err());
 }
 
+#[cfg(windows)]
 #[test]
 fn converts_video_lines_to_opaque_rgba() {
     // Deux lignes d'un pixel, stockées de bas en haut.
