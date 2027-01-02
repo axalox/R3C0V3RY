@@ -150,6 +150,7 @@ fn renders_the_first_page_of_a_pdf() {
     assert!(pdf::first_page(b"%PDF-1.4 tronqu").is_err());
 }
 
+#[cfg(any(windows, feature = "media"))]
 /// Une seconde de silence, 8 kHz, 8 bits, mono.
 fn wav() -> Vec<u8> {
     let mut wav = b"RIFF".to_vec();
@@ -171,6 +172,7 @@ fn wav() -> Vec<u8> {
     wav
 }
 
+#[cfg(any(windows, feature = "media"))]
 #[test]
 fn measures_a_sound() {
     let bytes = wav();

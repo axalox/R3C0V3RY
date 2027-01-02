@@ -65,5 +65,44 @@ cp "$deb/usr/bin/r3c0v3ry" "$archive/"
 sed "1s/x86_64/$cpu/" tools/linux/LISEZ-MOI.txt > "$archive/LISEZ-MOI.txt"
 tar -C "$work" --owner=0 --group=0 -czf "$out/R3C0V3RY-linux-$cpu.tar.gz" "R3C0V3RY-$version"
 
-echo "glibc requise : $(${tools}objdump -T "$out/R3C0V3RY-linux-$cpu" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)"
-ls -l "$out"/R3C0V3RY-$arch.deb "$out"/R3C0V3RY-linux-*
+# Le programme pour terminal. Son paquet lit le son et la vidéo par GStreamer ;
+# le binaire seul s'en passe et ne dépend que de la glibc.
+tui() { # usage : tui <fonctions de cargo>
+    cargo build --release --locked --target $triple --no-default-features \
+        --features "$1" --bin r3c0v3ry-tui
+    install -Dm755 "$CARGO_TARGET_DIR/$triple/release/r3c0v3ry-tui" "$2"
+    ${tools}strip "$2"
+}
+
+deb="$work/deb-tui"
+tui tui,media "$deb/usr/bin/r3c0v3ry-tui"
+install -Dm644 tools/linux/r3c0v3ry-tui.policy \
+    "$deb/usr/share/polkit-1/actions/io.github.axalox.r3c0v3ry-tui.policy"
+mkdir -p "$deb/DEBIAN"
+cat > "$deb/DEBIAN/control" <<CONTROL
+Package: r3c0v3ry-tui
+Version: $version
+Architecture: $arch
+Maintainer: R3C0V3RY <https://github.com/axalox/R3C0V3RY>
+Section: utils
+Priority: optional
+Installed-Size: $(du -sk "$deb/usr" | cut -f1)
+Depends: libc6 (>= 2.35), libgcc-s1, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Recommends: pkexec | policykit-1, gstreamer1.0-libav
+Description: récupération de fichiers supprimés, dans le terminal
+ NTFS, FAT, exFAT, ext et recherche par signatures, partitions effacées,
+ aperçus et destruction définitive de fichiers, sans bureau.
+CONTROL
+dpkg-deb --root-owner-group -Zxz --build "$deb" "$out/R3C0V3RY-tui-$arch.deb" >/dev/null
+
+tui tui "$out/R3C0V3RY-tui-linux-$cpu"
+archive="$work/R3C0V3RY-tui-$version"
+mkdir "$archive"
+cp "$out/R3C0V3RY-tui-linux-$cpu" "$archive/r3c0v3ry-tui"
+sed "s/x86_64/$cpu/" tools/linux/LISEZ-MOI-tui.txt > "$archive/LISEZ-MOI.txt"
+tar -C "$work" --owner=0 --group=0 -czf "$out/R3C0V3RY-tui-linux-$cpu.tar.gz" "R3C0V3RY-tui-$version"
+
+for f in "$out/R3C0V3RY-linux-$cpu" "$out/R3C0V3RY-tui-linux-$cpu"; do
+    echo "${f##*/} : glibc requise $(${tools}objdump -T "$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)"
+done
+ls -l "$out"/R3C0V3RY*-$arch.deb "$out"/R3C0V3RY*-linux-*

@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::crypto::{sha256, signed};
 use crate::http;
@@ -23,6 +24,19 @@ const MANIFEST: &str = "R3C0V3RY.manifeste";
 const HEADER: &str = "R3C0V3RY-manifeste 1";
 const MANIFEST_LIMIT: u64 = 4096;
 const EXE_LIMIT: u64 = 128 << 20;
+/// La version pour terminal a ses propres fichiers : elle ne doit pas se
+/// remplacer par la fenêtre.
+static TERMINAL: AtomicBool = AtomicBool::new(false);
+
+/// À appeler au démarrage du programme pour terminal.
+pub fn use_terminal_assets() {
+    TERMINAL.store(true, Ordering::Relaxed);
+}
+
+fn terminal() -> bool {
+    TERMINAL.load(Ordering::Relaxed)
+}
+
 /// Posée par la version qui lance la nouvelle à l'essai : celle-ci ne doit pas
 /// encore effacer l'ancienne.
 pub const TRIAL_FLAG: &str = "R3C0V3RY_ESSAI";

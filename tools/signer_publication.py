@@ -26,6 +26,10 @@ NAMES = [f"R3C0V3RY-{arch}.exe" for arch in ("x64", "x86", "arm64")]
 # Linux : le binaire seul (archive) et le paquet, construits par tools/linux/paquet.sh.
 NAMES += ["R3C0V3RY-linux-x86_64", "R3C0V3RY-amd64.deb"]
 NAMES += ["R3C0V3RY-linux-aarch64", "R3C0V3RY-arm64.deb"]
+# La version pour terminal.
+NAMES += [f"R3C0V3RY-tui-{arch}.exe" for arch in ("x64", "x86", "arm64")]
+NAMES += ["R3C0V3RY-tui-linux-x86_64", "R3C0V3RY-tui-amd64.deb"]
+NAMES += ["R3C0V3RY-tui-linux-aarch64", "R3C0V3RY-tui-arm64.deb"]
 MANIFEST = "R3C0V3RY.manifeste"
 
 
@@ -67,7 +71,7 @@ def program_of(name, data):
         at += 60
         if member == "data.tar.xz":
             with tarfile.open(fileobj=io.BytesIO(data[at : at + size]), mode="r:xz") as tar:
-                return tar.extractfile("./usr/bin/r3c0v3ry").read()
+                return tar.extractfile(f"./usr/bin/r3c0v3ry{'-tui' if '-tui-' in name else ''}").read()
         at += size + size % 2
     sys.exit(f"{name} : paquet sans data.tar.xz")
 

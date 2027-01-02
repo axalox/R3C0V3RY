@@ -22,7 +22,7 @@ Windows 10 n'a pas été essayé. Windows 7, 8 et 8.1 ne sont pas pris en charge
 
 ### Linux (x86_64 et ARM64)
 
-| Distribution | Essais (version 0.6.0) |
+| Distribution | Essais de la fenêtre (version 0.6.0) |
 | --- | --- |
 | Ubuntu 22.04 LTS | installation et démarrage, dans un conteneur |
 | Ubuntu 24.04 LTS | installation et démarrage, dans un conteneur ; analyse, aperçus et restauration sous GNOME en machine virtuelle |
@@ -82,6 +82,31 @@ libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`.
 Depuis une machine x86_64, `ARCH=arm64 sh tools/linux/paquet.sh` compile pour ARM64 ; il faut
 le compilateur croisé (`crossbuild-essential-arm64`), les bibliothèques `:arm64` et la cible
 Rust `aarch64-unknown-linux-gnu`.
+
+## Dans le terminal
+
+`r3c0v3ry-tui` offre les mêmes fonctions en plein écran dans un terminal, sous Windows et
+Linux, sans bureau ni pilote graphique : utile sur un serveur, par SSH ou depuis un système de
+secours. La touche `?` affiche les commandes.
+
+```
+cargo run --release --no-default-features --features tui --bin r3c0v3ry-tui
+```
+
+- Les fichiers `.r3c` sont les mêmes que ceux de la fenêtre.
+- L'aperçu dessine les images, pages PDF et vignettes en blocs de couleur, à faible
+  résolution.
+- Les chemins se saisissent au clavier (`Tab` complète le nom).
+- Sous Linux, la fonction `media` ajoute son et vidéo par GStreamer (`--features tui,media`) ;
+  le paquet `r3c0v3ry-tui` l'inclut, le binaire seul non.
+- Lire un disque : touche `g` (UAC sous Windows, `pkexec` sous Linux).
+
+Dans les releases : `R3C0V3RY-tui-x64.exe`, `-x86` et `-arm64` pour Windows ;
+`R3C0V3RY-tui-amd64.deb` et `-arm64`, ou `R3C0V3RY-tui-linux-x86_64.tar.gz` et `-aarch64`,
+pour Linux.
+
+Sous Linux, elle a été essayée au clavier sous WSL. Sous Windows, son parcours complet n'a pas
+encore été essayé, et la saisie du mot de passe `pkexec` depuis le terminal non plus.
 
 ## Utiliser
 
@@ -154,7 +179,8 @@ Les versions jusqu'à la 0.4.0 ne savent pas se mettre à jour.
 Publication : compiler les exécutables Windows de `release/` et y copier les fichiers
 produits par `tools/linux/paquet.sh`, puis
 `python tools/signer_publication.py signer --cle CHEMIN.pem --version N.N.N` et joindre à la
-release GitHub les trois exécutables, les binaires Linux, les `.deb`, les archives `.tar.gz`,
+release GitHub les six exécutables (fenêtre et terminal), les binaires Linux, les `.deb`, les
+archives `.tar.gz`,
 `R3C0V3RY.manifeste` et `R3C0V3RY.manifeste.sig`.
 
 ## Détruire définitivement

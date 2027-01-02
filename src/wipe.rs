@@ -40,6 +40,12 @@ fn refuse(reason: &str) -> io::Error {
 }
 
 /// Données pseudo-aléatoires (xorshift) : il s'agit d'écraser, pas de chiffrer.
+impl Default for Noise {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct Noise {
     state: u64,
     buffer: Vec<u8>,

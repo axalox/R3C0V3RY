@@ -4,8 +4,8 @@ use image::{ImageFormat, Rgba, RgbaImage};
 
 use super::pattern;
 use crate::entry_reader::EntryReader;
+use crate::panel::{Panel, Shown};
 use crate::preview::{Kind, picture, text};
-use crate::preview_view::{Panel, Shown};
 use crate::volume::{Content, Disk, Entry, Extent, Health};
 
 fn entry(health: Health, content: Content) -> Entry {
@@ -166,7 +166,7 @@ fn rejects_binary_content_and_bounds_long_text() {
 
 #[test]
 fn ignores_the_result_of_an_outdated_request() {
-    let mut panel = Panel::default();
+    let mut panel = Panel::<()>::default();
     let first = panel.start(1);
     let second = panel.start(2);
     panel.finish(first, Shown::Message("ancien".into()));

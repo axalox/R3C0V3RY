@@ -8,8 +8,8 @@ use gpui::{Context, Window, div, prelude::*, px, relative, rgb};
 
 use crate::app::Progress;
 use crate::plan::Plan;
+use crate::session;
 use crate::view::{BACKGROUND, BORDER, GOOD, MUTED, TEXT, button};
-use crate::wipe::{self, Outcome};
 
 #[derive(Default)]
 struct Report {
@@ -27,30 +27,7 @@ fn add(report: &Mutex<Report>, line: String) {
 }
 
 fn run(plan: Plan, progress: &Progress, report: &Mutex<Report>) {
-    progress
-        .total
-        .store(plan.files.len() as u64, Ordering::Relaxed);
-    for (done, target) in plan.files.iter().enumerate() {
-        progress.done.store(done as u64, Ordering::Relaxed);
-        if progress.cancel.load(Ordering::Relaxed) {
-            add(
-                report,
-                "Annulé : les fichiers restants sont conservés.".into(),
-            );
-            break;
-        }
-        let path = target.path.display();
-        add(
-            report,
-            match wipe::destroy(target) {
-                Ok(Outcome::Destroyed) => format!("Détruit : {path}"),
-                Ok(Outcome::BestEffort) => {
-                    format!("Supprimé au mieux (compressé, creux ou chiffré) : {path}")
-                }
-                Err(e) => format!("NON détruit : {path} ({e})"),
-            },
-        );
-    }
+    session::destroy(&plan, progress, &mut |line| add(report, line));
     report.lock().expect("rapport").finished = true;
 }
 

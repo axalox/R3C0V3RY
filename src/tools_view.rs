@@ -2,25 +2,13 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, PathPromptOptions, div, prelude::*, rgb};
 
 use crate::app::Recovery;
-use crate::format;
-use crate::resume;
-use crate::saved::{self, Saved};
-use crate::system::{self, Kind};
+use crate::saved::Saved;
+use crate::session;
 use crate::view::{MUTED, button};
-
-/// FILETIME actuel.
-pub fn now() -> u64 {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    (seconds + 11_644_473_600) * 10_000_000
-}
 
 impl Recovery {
     pub fn tools_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -38,7 +26,7 @@ impl Recovery {
             change("size", size, |this| this.filters.next_size()),
         ];
         let idle = !self.busy;
-        let can_save = idle && (!self.entries.is_empty() || self.has_lost());
+        let can_save = self.can_save();
         let count = format!(
             "{} affiché(s) sur {}",
             self.visible.len(),
@@ -63,25 +51,12 @@ impl Recovery {
             )
     }
 
-    fn has_lost(&self) -> bool {
-        self.sources
-            .iter()
-            .any(|s| matches!(s.kind, Kind::Lost { .. }))
-    }
-
     fn save_scan(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.entries.is_empty() && !self.has_lost() {
+        if !self.can_save() {
             return;
         }
         self.busy = true;
-        let scanned = self.scanned.clone();
-        let lost: Vec<_> = self
-            .sources
-            .iter()
-            .filter(|s| matches!(s.kind, Kind::Lost { .. }))
-            .cloned()
-            .collect();
-        let entries = self.entries.clone();
+        let job = self.save_job();
         let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         let home = std::env::var_os(variable).map_or_else(PathBuf::new, PathBuf::from);
         let prompt = cx.prompt_for_new_path(&home, Some("analyse.r3c"));
@@ -89,12 +64,7 @@ impl Recovery {
             let outcome = match prompt.await {
                 Ok(Ok(Some(path))) => {
                     let work = cx.background_executor().spawn(async move {
-                        // Écrire sur un disque à récupérer détruirait ses fichiers.
-                        let folder = path.parent().unwrap_or(&path);
-                        for source in scanned.iter().chain(&lost) {
-                            system::check_destination(source, folder)?;
-                        }
-                        saved::write(&path, now(), scanned.as_ref(), &lost, &entries)?;
+                        job.write(&path)?;
                         Ok::<_, io::Error>(path)
                     });
                     match work.await {
@@ -155,15 +125,9 @@ impl Recovery {
         self.busy = true;
         self.status = "Lecture de l'analyse enregistrée…".into();
         let file = path.clone();
-        let work = cx.background_executor().spawn(async move {
-            let saved = saved::read(&file)?;
-            // Le disque est-il accessible, et est-ce le même ?
-            let check = match &saved.scanned {
-                Some(source) => system::open_source(source).map(drop),
-                None => Ok(()),
-            };
-            Ok::<_, io::Error>((saved, check))
-        });
+        let work = cx
+            .background_executor()
+            .spawn(async move { session::read_saved(&file) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -180,45 +144,7 @@ impl Recovery {
     }
 
     fn show_saved(&mut self, path: PathBuf, saved: Saved, check: io::Result<()>) {
-        let Saved {
-            date,
-            scanned,
-            lost,
-            entries,
-        } = saved;
-        self.status = format!(
-            "Analyse du {} : {} fichier(s), {} partition(s) retrouvée(s). Le disque a pu \
-             changer depuis.",
-            format::date(date),
-            entries.len(),
-            lost.len()
-        );
-        self.needs_admin = false;
-        match check {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                self.needs_admin = true;
-                self.status += " Restaurer exige les droits administrateur.";
-            }
-            Err(e) => self.status += &format!(" Restauration impossible pour l'instant : {e}"),
-            Ok(()) => {}
-        }
-        self.sources
-            .retain(|s| !matches!(s.kind, Kind::Lost { .. }));
-        self.sources.extend(lost.iter().cloned());
-        // La liste compare les sources entières : reprendre la sienne.
-        self.source = match &scanned {
-            Some(wanted) => self
-                .sources
-                .iter()
-                .find(|s| resume::key(s) == resume::key(wanted))
-                .cloned(),
-            None => lost.first().cloned(),
-        };
-        self.scanned = scanned;
-        self.selected.clear();
         self.panel.clear();
-        self.entries = Arc::new(entries);
-        self.loaded = Some(path);
-        self.apply_filter();
+        self.session.show_saved(path, saved, check);
     }
 }

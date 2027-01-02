@@ -1,24 +1,10 @@
 //! Marquage des fichiers à détruire et confirmation à la fermeture.
 
-use std::io::{self, Write};
-use std::process::{Command, Stdio};
-
 use gpui::{AnyElement, Context, KeyDownEvent, PathPromptOptions, div, prelude::*, rgb};
 
 use crate::app::Recovery;
+use crate::session::{self, WORD};
 use crate::view::{BACKGROUND, BORDER, DANGER, MUTED, PANEL, TEXT, button};
-use crate::wipe;
-
-const WORD: &str = "DETRUIRE";
-
-fn launch(input: &str) -> io::Result<()> {
-    let mut child = Command::new(std::env::current_exe()?)
-        .arg("--destroy")
-        .stdin(Stdio::piped())
-        .spawn()?;
-    let mut pipe = child.stdin.take().expect("entrée demandée en tube");
-    pipe.write_all(input.as_bytes())
-}
 
 impl Recovery {
     /// Avec des fichiers marqués, la fermeture passe par la confirmation.
@@ -63,16 +49,7 @@ impl Recovery {
                 }
             };
             let _ = this.update(cx, |this, cx| {
-                let mut refused = Vec::new();
-                for path in paths {
-                    match wipe::mark(&path) {
-                        Ok(target) => this.plan.add(target),
-                        Err(e) => refused.push(format!("{} : {e}", path.display())),
-                    }
-                }
-                if let Some(first) = refused.first() {
-                    this.status = format!("{} fichier(s) refusé(s), dont {first}.", refused.len());
-                }
+                this.add_marks(session::check_marks(&paths));
                 cx.notify();
             });
         })
@@ -136,7 +113,7 @@ impl Recovery {
                 if !ready {
                     return;
                 }
-                match launch(&this.plan.encode()) {
+                match session::launch_destroy(&this.plan.encode()) {
                     Ok(()) => cx.quit(),
                     Err(e) => {
                         this.launch_error = format!("Destruction impossible à lancer : {e}");

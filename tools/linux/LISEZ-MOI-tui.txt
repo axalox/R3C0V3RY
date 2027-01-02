@@ -1,0 +1,14 @@
+R3C0V3RY pour le terminal (Linux, x86_64)
+
+Lancer :            ./r3c0v3ry-tui
+Aide des touches :  ? dans le programme
+
+Aucun bureau ni pilote graphique n'est nécessaire : il fonctionne en console et
+par SSH. Ne le lancez pas depuis le disque où se trouvent les fichiers perdus.
+
+Pour lire un disque, le programme demande les droits administrateur (touche g,
+par pkexec). Sans pkexec, lancez-le avec sudo ; les fichiers restaurés
+appartiendront alors à l'administrateur.
+
+Cette version ne lit ni le son ni la vidéo dans l'aperçu ; le paquet
+R3C0V3RY-tui le fait.

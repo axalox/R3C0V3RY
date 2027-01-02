@@ -16,19 +16,23 @@ pub fn packaged(exe: &Path) -> bool {
     exe.starts_with("/usr") && !exe.starts_with("/usr/local")
 }
 
-fn asset_for(packaged: bool, arm: bool) -> &'static str {
-    match (packaged, arm) {
-        (true, false) => "R3C0V3RY-amd64.deb",
-        (true, true) => "R3C0V3RY-arm64.deb",
-        (false, false) => "R3C0V3RY-linux-x86_64",
-        (false, true) => "R3C0V3RY-linux-aarch64",
+fn asset_for(packaged: bool, arm: bool, terminal: bool) -> &'static str {
+    match (packaged, arm, terminal) {
+        (true, false, false) => "R3C0V3RY-amd64.deb",
+        (true, true, false) => "R3C0V3RY-arm64.deb",
+        (false, false, false) => "R3C0V3RY-linux-x86_64",
+        (false, true, false) => "R3C0V3RY-linux-aarch64",
+        (true, false, true) => "R3C0V3RY-tui-amd64.deb",
+        (true, true, true) => "R3C0V3RY-tui-arm64.deb",
+        (false, false, true) => "R3C0V3RY-tui-linux-x86_64",
+        (false, true, true) => "R3C0V3RY-tui-linux-aarch64",
     }
 }
 
 /// Nom du fichier de la release qui remplace cette installation.
 pub fn asset() -> &'static str {
     let installed = std::env::current_exe().is_ok_and(|exe| packaged(&exe));
-    asset_for(installed, cfg!(target_arch = "aarch64"))
+    asset_for(installed, cfg!(target_arch = "aarch64"), super::terminal())
 }
 
 /// Côté fenêtre : l'administrateur refait toute la vérification lui-même, rien
@@ -96,7 +100,8 @@ mod tests {
         assert!(packaged(Path::new("/usr/bin/r3c0v3ry")));
         assert!(!packaged(Path::new("/usr/local/bin/r3c0v3ry")));
         assert!(!packaged(Path::new("/home/moi/r3c0v3ry")));
-        assert_eq!(asset_for(true, false), "R3C0V3RY-amd64.deb");
-        assert_eq!(asset_for(false, false), "R3C0V3RY-linux-x86_64");
+        assert_eq!(asset_for(true, false, false), "R3C0V3RY-amd64.deb");
+        assert_eq!(asset_for(false, false, false), "R3C0V3RY-linux-x86_64");
+        assert_eq!(asset_for(true, false, true), "R3C0V3RY-tui-amd64.deb");
     }
 }

@@ -1,18 +1,14 @@
 //! Lecture et décodage d'un aperçu, hors du fil d'interface.
 
 use std::io::{self, Read};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-
-use gpui::RenderImage;
-use image::Frame;
 
 use crate::craft::{self, Content};
 use crate::entry_reader::EntryReader;
 use crate::models;
+use crate::panel;
 use crate::partitions::Window;
 use crate::preview::{self, IMAGE_LIMIT, Kind, PDF_LIMIT, Picture, SOUND_LIMIT, TEXT_LIMIT};
-use crate::preview_view::Shown;
 use crate::scan::Volume;
 use crate::system::{self, Device, Source};
 use crate::volume::Entry;
@@ -23,6 +19,7 @@ const TOO_LARGE: &str = "Fichier trop volumineux pour un aperçu.";
 /// Un RTF avec images incorporées est volumineux.
 const RTF_LIMIT: u64 = 16 * 1024 * 1024;
 type Reader = EntryReader<Window<Device>>;
+pub type Shown = panel::Shown<Picture>;
 
 fn unreadable(error: io::Error) -> String {
     format!("Lecture impossible : {error}")
@@ -56,10 +53,7 @@ fn start(reader: Reader, limit: u64) -> Result<Vec<u8>, String> {
 }
 
 fn image(picture: Picture, note: String) -> Shown {
-    Shown::Image {
-        picture: Arc::new(RenderImage::new(vec![Frame::new(picture.pixels)])),
-        note,
-    }
+    Shown::Image { picture, note }
 }
 
 pub fn load(

@@ -13,6 +13,7 @@ use crate::app::Recovery;
 use crate::columns::{Column, Resize};
 use crate::format;
 use crate::list::{self, SortKey};
+use crate::preview_view;
 use crate::scrollbar;
 use crate::system::{Kind, Source};
 use crate::volume::Health;
@@ -382,7 +383,7 @@ impl Recovery {
             self.resizing = None;
             return;
         }
-        let room = room(window, self.panel.width());
+        let room = room(window, preview_view::width(&self.panel));
         let dx = f32::from(event.position.x) - resize.start_x;
         self.widths = resize.start.dragged(resize.column, dx, room);
         cx.notify();
@@ -580,7 +581,9 @@ impl Recovery {
 
 impl Render for Recovery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.shown = self.widths.fitted(room(window, self.panel.width()));
+        self.shown = self
+            .widths
+            .fitted(room(window, preview_view::width(&self.panel)));
         for picture in self.panel.take_stale() {
             // Une image non libérée resterait dans l'atlas jusqu'à la fermeture.
             let _ = window.drop_image(picture);

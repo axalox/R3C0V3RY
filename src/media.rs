@@ -6,10 +6,15 @@ use std::io::{Read, Seek};
 use crate::preview::Picture;
 
 #[cfg_attr(windows, path = "windows/media.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/media.rs")]
+#[cfg_attr(all(target_os = "linux", feature = "media"), path = "linux/media.rs")]
+#[cfg_attr(
+    all(target_os = "linux", not(feature = "media")),
+    path = "linux/nomedia.rs"
+)]
 mod os;
 pub use os::*;
 
+#[cfg(any(windows, feature = "media"))]
 /// Côté le plus long accepté pour une image de vidéo.
 const MAX_SIDE: u32 = 8192;
 

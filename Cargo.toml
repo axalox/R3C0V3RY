@@ -1,11 +1,31 @@
 [package]
 name = "r3c0v3ry"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 
+[features]
+default = ["gui", "media", "tui"]
+# L'interface en plein écran dans le terminal.
+tui = ["dep:ratatui"]
+# La fenêtre. Sans elle, ni X11 ni pilote Vulkan ne sont nécessaires.
+gui = ["dep:gpui", "dep:gpui_platform"]
+# Son et vidéo par GStreamer sous Linux (Windows les décode toujours).
+media = ["dep:gstreamer", "dep:gstreamer-app"]
+
+[[bin]]
+name = "r3c0v3ry"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "r3c0v3ry-tui"
+path = "src/tui/main.rs"
+required-features = ["tui"]
+
 [dependencies]
-gpui = "=0.3.0"
-gpui_platform = "=0.3.0"
+gpui = { version = "=0.3.0", optional = true }
+ratatui = { version = "0.30", optional = true }
+gpui_platform = { version = "=0.3.0", optional = true }
 # Déjà tiré par gpui : décodage des images prévisualisées.
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 
@@ -45,13 +65,13 @@ windows = { version = "0.62.2", features = [
 # n'y dessine pas de barre de titre, et GPUI non plus), HTTPS et signatures sans OpenSSL, PDF en
 # Rust pur, son et vidéo par GStreamer (présent sur tout bureau Ubuntu).
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { version = "=0.3.0", features = ["x11"] }
+gpui_platform = { version = "=0.3.0", features = ["x11"], optional = true }
 libc = "0.2"
 ureq = "3"
 ring = "0.17"
 hayro = "0.10"
-gstreamer = "0.25"
-gstreamer-app = "0.25"
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
 
 [build-dependencies]
 embed-resource = "3.0.12"

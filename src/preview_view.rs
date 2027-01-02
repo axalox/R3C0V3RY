@@ -1,110 +1,35 @@
 //! Panneau de prévisualisation : lecture en arrière-plan et affichage.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{Context, ObjectFit, RenderImage, SharedString, div, img, prelude::*, px, rgb};
+use image::Frame;
 
 use crate::app::Recovery;
 use crate::loading::load;
-use crate::player::Player;
-use crate::preview::{self, Kind};
+use crate::panel;
+use crate::preview::{Kind, Picture};
 use crate::view::{BORDER, MUTED, PANEL, button};
 
 const PANEL_WIDTH: f32 = 340.;
 /// Espace entre la liste et le panneau.
 const PANEL_GAP: f32 = 8.;
 
-pub enum Shown {
-    Loading,
-    Image {
-        picture: Arc<RenderImage>,
-        note: String,
-    },
-    Sound {
-        player: Player,
-        note: String,
-    },
-    Text(preview::Text),
-    Message(String),
+pub type Shown = panel::Shown<Arc<RenderImage>>;
+pub type Panel = panel::Panel<Arc<RenderImage>>;
+
+/// Place prise à côté de la liste.
+pub fn width(panel: &Panel) -> f32 {
+    if panel.open {
+        PANEL_WIDTH + PANEL_GAP
+    } else {
+        0.
+    }
 }
 
-#[derive(Default)]
-pub struct Panel {
-    pub open: bool,
-    /// Indice de l'entrée montrée et son aperçu.
-    current: Option<(usize, Shown)>,
-    /// Écarte le résultat d'une lecture devenue inutile.
-    request: u64,
-    /// Demande d'abandon du décodage en cours.
-    cancel: Arc<AtomicBool>,
-    /// Images à libérer au prochain affichage.
-    stale: Vec<Arc<RenderImage>>,
-}
-
-impl Panel {
-    pub fn index(&self) -> Option<usize> {
-        self.current.as_ref().map(|(index, _)| *index)
-    }
-
-    pub fn shown(&self) -> Option<&Shown> {
-        self.current.as_ref().map(|(_, shown)| shown)
-    }
-
-    /// Place prise à côté de la liste.
-    pub fn width(&self) -> f32 {
-        if self.open {
-            PANEL_WIDTH + PANEL_GAP
-        } else {
-            0.
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.request += 1;
-        self.cancel.store(true, Ordering::Relaxed);
-        self.cancel = Arc::default();
-        if let Some((_, Shown::Image { picture, .. })) = self.current.take() {
-            self.stale.push(picture);
-        }
-    }
-
-    /// Commence l'aperçu de `index` ; rend le numéro de la demande.
-    pub fn start(&mut self, index: usize) -> u64 {
-        self.clear();
-        self.current = Some((index, Shown::Loading));
-        self.request
-    }
-
-    /// Drapeau levé dès que l'aperçu demandé ne sert plus.
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        self.cancel.clone()
-    }
-
-    pub fn finish(&mut self, request: u64, shown: Shown) {
-        if request == self.request
-            && let Some((_, current)) = &mut self.current
-        {
-            *current = shown;
-        }
-    }
-
-    /// Coupe le son sans oublier l'aperçu.
-    pub fn pause(&self) {
-        if let Some(Shown::Sound { player, .. }) = self.shown() {
-            player.pause();
-        }
-    }
-
-    fn toggle_sound(&self) {
-        if let Some(Shown::Sound { player, .. }) = self.shown() {
-            player.toggle();
-        }
-    }
-
-    pub fn take_stale(&mut self) -> Vec<Arc<RenderImage>> {
-        std::mem::take(&mut self.stale)
-    }
+/// Image décodée, au format de gpui.
+fn rendered(picture: Picture) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new(vec![Frame::new(picture.pixels)]))
 }
 
 impl Recovery {
@@ -136,7 +61,8 @@ impl Recovery {
             // emporter l'application.
             std::panic::catch_unwind(|| load(&source, &entry, kind, &cancel))
                 .unwrap_or_else(|_| Err("Contenu illisible.".into()))
-                .unwrap_or_else(Shown::Message)
+                .unwrap_or_else(panel::Shown::Message)
+                .map(rendered)
         });
         cx.spawn(async move |this, cx| {
             let shown = work.await;

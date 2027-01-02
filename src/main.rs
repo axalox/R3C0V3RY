@@ -1,86 +1,21 @@
 //! R3C0V3RY : récupération de fichiers supprimés (NTFS, FAT, exFAT, ext et autres).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(target_os = "linux")]
-#[path = "linux/access.rs"]
-mod access;
 mod app;
-mod blend;
-mod blender;
-mod carve;
-mod columns;
 mod confirm;
-mod craft;
-mod craft_text;
-#[cfg_attr(windows, path = "windows/crypto.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/crypto.rs")]
-mod crypto;
 mod destroy;
-mod detect;
-mod ebook;
-mod entry_reader;
-mod exfat;
-mod ext;
-mod ext_scan;
-mod fat;
-mod filters;
-mod format;
-mod formats;
-mod html;
-#[cfg_attr(windows, path = "windows/http.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/http.rs")]
-mod http;
-mod identity;
-mod journal;
-mod le;
-mod list;
-mod loading;
-mod lost;
-mod markup;
-mod media;
-mod mesh;
-mod mobi;
-mod model_scene;
-mod models;
-mod ntfs;
-mod ntfs_scan;
-mod office;
-mod packed;
-mod partitions;
-mod pdf;
-mod plan;
-#[cfg_attr(windows, path = "windows/player.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/player.rs")]
-mod player;
-mod preview;
 mod preview_view;
-mod remnants;
-mod report;
-mod resume;
-mod rtf;
-mod saved;
-mod scan;
-mod scribus;
-mod scrollbar;
-mod signatures;
-mod svg;
-mod system;
 mod tools_view;
-#[cfg(target_os = "linux")]
-#[path = "linux/topology.rs"]
-mod topology;
-mod update;
 mod update_view;
 mod view;
-mod volume;
-#[cfg(windows)]
-#[path = "windows/winrt.rs"]
-mod winrt;
-mod wipe;
-mod xcf;
 
-#[cfg(test)]
-mod tests;
+// Les modules de la fenêtre désignent le moteur par `crate::`.
+#[cfg(target_os = "linux")]
+use r3c0v3ry::access;
+use r3c0v3ry::{
+    columns, format, list, loading, panel, plan, preview, progress, resume, saved, scrollbar,
+    session, system, update, volume,
+};
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;

@@ -13,7 +13,7 @@ mod images;
 mod linux;
 #[cfg(target_os = "linux")]
 mod linux_devices;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "media"))]
 mod linux_media;
 mod list;
 mod lost;
